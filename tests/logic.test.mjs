@@ -1,6 +1,7 @@
 // Run with: node --test tests/
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { puzzleKey } from '../tools/lib/symmetry.mjs';
 import { readFileSync, existsSync } from 'node:fs';
 import {
   getOrientations, resolveShape, tileSize, parseCsv, toCsv, solve, searchTilings, countSolutions,
@@ -1212,11 +1213,10 @@ test('books: no puzzle is in two books; each book is one size and shape count, r
   for (const book of manifest.books) {
     const ps = parseCsv(readFileSync(new URL(`../data/${book.file}`, import.meta.url), 'utf8'));
     for (const p of ps) {
-      const key = `${p.tile}|${canonicalGrid(p.grid, p.rows, p.cols, p.tile, p.outside)}`;      // rotations and mirror images count as the same puzzle
-      if (!p.givens?.length) {       // (a board with given edges is a different puzzle: the clue books reuse near-empty boards)
-        assert.ok(!seen.has(key), `${book.id}/${p.name} appears in more than one book`);
-        seen.add(key);
-      }
+      // rotations and mirror images count as the same puzzle; given edges are part of it (the clue books reuse near-empty boards)
+      const key = puzzleKey(p);
+      assert.ok(!seen.has(key), `${book.id}/${p.name} appears twice, in this book or an earlier one`);
+      seen.add(key);
       assert.ok(!names.has(p.name), `duplicate puzzle name ${p.name}`);
       names.add(p.name);
     }

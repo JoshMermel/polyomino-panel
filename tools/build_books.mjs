@@ -53,6 +53,7 @@ import { TIERS, TIER_INFO } from '../js/rating.js';
 import { canonicalGrid } from '../js/generator.js';
 import { pickStable, weightedAllocation, spreadByTier, byScoreThenTie, tieHash } from './lib/pick.mjs';
 import { LINEAR } from './lib/tile_weights.mjs';
+import { puzzleKey } from './lib/symmetry.mjs';
 
 const argv = process.argv.slice(2);
 const flags = new Set(argv.filter(a => a.startsWith('--')));
@@ -351,8 +352,7 @@ for (const b of books) {
     // every published puzzle must still have exactly its stored solution
     const sols = solveWithGivens(p, 2);
     if (sols.length !== 1 || sols[0] !== p.solution) throw new Error(`${b.meta.id}: ${p.name} is not uniquely solvable`);
-    // (a board with given edges is a different puzzle: the clue books reuse near-empty boards)
-    const key = p.givens?.length ? puzzleHash(p) : `${p.tile}|${canonicalGrid(p.grid, p.rows, p.cols, p.tile)}`;
+    const key = puzzleKey(p);       // turned or mirrored counts as the same puzzle; given edges are part of it
     if (seenKeys.has(key)) throw new Error(`${b.meta.id}: duplicate puzzle ${p.name}`);
     seenKeys.add(key);
   }
