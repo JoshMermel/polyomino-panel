@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
+import vm from 'node:vm';
 import { SITE_URL } from '../js/print.js';
 
 const root = new URL('../', import.meta.url);
@@ -67,4 +68,36 @@ test('site: dialogs sit outside #game-container, which main.js makes inert while
   assert.ok(modals.length >= 5, 'the five dialogs are there');
   for (const m of modals) assert.ok(m.index > end, `${m[0].slice(0, 30)}... is outside #game-container`);
   assert.match(read('js/main.js'), /\$\('game-container'\)\.inert = /);
+});
+
+// Offline off must remove this app's worker and caches only: the origin is shared with other apps.
+async function runBootstrap({ stored }) {
+  const code = tags(/<script>[\s\S]*?<\/script>/g).find(s => s.includes('getRegistrations')).replace(/^<script>|<\/script>$/g, '');
+  const page = 'https://example.test/polyomino-panel/index.html?book=one-6&puzzle=2';
+  const reg = scope => ({ scope, gone: false, unregister() { this.gone = true; } });
+  const regs = ['https://example.test/', 'https://example.test/other-app/', 'https://example.test/polyomino-panel/',
+    'https://example.test/polyomino-panel-2/'].map(reg);
+  const deleted = [];
+  const caches = { keys: async () => ['pp-shell-v1', 'pp-data-v1', 'msb-shell', 'other'], delete: async k => deleted.push(k) };
+  const navigator = { serviceWorker: { getRegistrations: async () => regs, register: async () => {} } };
+  vm.runInNewContext(code, {
+    navigator, caches, window: { caches, addEventListener() {} }, location: new URL(page), URL, URLSearchParams, console,
+    localStorage: { getItem: () => stored, setItem() {} },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  return { removed: regs.filter(r => r.gone).map(r => r.scope), deleted };
+}
+
+test('site: with offline play off, only this app\'s worker and caches are removed', async () => {
+  const { removed, deleted } = await runBootstrap({ stored: null });
+  assert.deepEqual(removed, ['https://example.test/polyomino-panel/']);
+  assert.deepEqual(deleted, ['pp-shell-v1', 'pp-data-v1']);
+});
+
+test('site: nothing unregisters every worker on the origin', async () => {
+  assert.deepEqual((await runBootstrap({ stored: '1' })).removed, []);
+  // the Settings switch removes workers too (js/main.js): it must filter by scope as well
+  for (const src of [html, read('js/main.js')]) {
+    for (const m of src.matchAll(/serviceWorker\.getRegistrations\(\)[^\n]*/g)) assert.match(m[0], /\.scope === own/, m[0]);
+  }
 });

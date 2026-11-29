@@ -1094,7 +1094,8 @@ function bindControls() {
         for (const b of books) await fetchText(`data/${b.file}`);          // the worker caches each as it passes
         showToast(`Offline play is on: the app and all ${books.length} books are saved on this device.`, 'success', 3500);
       } else {
-        (await navigator.serviceWorker.getRegistrations()).forEach(r => r.unregister());
+        const own = new URL('./', location.href).href;           // other apps on this origin have workers too: only ours goes
+        (await navigator.serviceWorker.getRegistrations()).filter(r => r.scope === own).forEach(r => r.unregister());
         (await caches.keys()).filter(k => k.startsWith('pp-')).forEach(k => caches.delete(k));
         showToast('Offline play is off.', 'info', 2500);
       }

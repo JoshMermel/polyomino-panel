@@ -258,7 +258,9 @@
           navigator.serviceWorker.register('sw.js').catch(function (err) { console.warn('Service worker registration failed:', err); });
         });
       } else {
-        navigator.serviceWorker.getRegistrations().then(function (regs) { regs.forEach(function (r) { r.unregister(); }); });
+        // getRegistrations() lists every worker on the origin, which other apps share: remove only the one scoped to this folder
+        var own = new URL('./', location.href).href;
+        navigator.serviceWorker.getRegistrations().then(function (regs) { regs.forEach(function (r) { if (r.scope === own) r.unregister(); }); });
         if (window.caches) caches.keys().then(function (keys) { keys.filter(function (k) { return k.indexOf('pp-') === 0; }).forEach(function (k) { caches.delete(k); }); });
       }
     })();
