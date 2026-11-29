@@ -9,7 +9,7 @@ const abs = u => new URL(u, BASE).href;
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 // A browser with a few apps' workers on one origin. `net` holds the files that can be fetched.
-function browser({ stored = null, query = '', installs = true, shell = true, cached = [], net = [] } = {}) {
+function browser({ stored = null, query = '', installs = true, shell = true, cached = [], net = [], onFetch = () => {} } = {}) {
   const reg = scope => ({ scope, gone: false, async unregister() { this.gone = true; return true; } });
   const regs = ['https://example.test/', 'https://example.test/other-app/', BASE, 'https://example.test/polyomino-panel-2/'].map(reg);
   const stores = new Map([['pp-shell-v2', new Set()], ['pp-data-v1', new Set(cached.map(abs))], ['msb-shell', new Set()]]);
@@ -39,7 +39,7 @@ function browser({ stored = null, query = '', installs = true, shell = true, cac
         const s = stores.get(name);
         return {
           match: async url => (s.has(abs(url)) ? {} : undefined),
-          add: async url => { fetched.push(url); if (!online.has(abs(url))) throw new TypeError('Failed to fetch'); s.add(abs(url)); },
+          add: async url => { fetched.push(url); onFetch(url, stores); if (!online.has(abs(url))) throw new TypeError('Failed to fetch'); s.add(abs(url)); },
         };
       },
     },
@@ -88,6 +88,11 @@ test('offline: saving fetches only what is missing and reports what is really th
   const partial = browser({ stored: '1', net: ['data/manifest.json'] });
   assert.deepEqual(await saveForOffline(files), { total: 3, missing: 2 });
   assert.deepEqual(partial.registered, ['sw.js']);
+});
+
+test('offline: the report is of what is in the cache at the end, not of what was fetched', async () => {
+  browser({ stored: '1', net: ['data/a.csv', 'data/b.csv'], onFetch: (url, stores) => { if (url === 'data/b.csv') stores.get('pp-data-v1').clear(); } });
+  assert.deepEqual(await saveForOffline(['data/a.csv', 'data/b.csv']), { total: 2, missing: 1 });
 });
 
 test('offline: saving fails if the worker does not install or the app is not cached', async () => {

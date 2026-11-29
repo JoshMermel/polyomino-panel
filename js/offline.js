@@ -64,15 +64,16 @@ export function saveForOffline(files) {
     const reg = await navigator.serviceWorker.register('sw.js');
     await ensureShell(await activated(reg));
     const cache = await caches.open(DATA_CACHE);
-    let missing = 0;
     for (const url of files) {                       // one at a time: asked for all at once, a small server refuses some
       try {
         if (!(await cache.match(url))) await cache.add(url);
-        if (!(await cache.match(url))) missing++;
-      } catch { missing++; }                         // offline, or no room: asked again next time
+      } catch { /* offline, or no room: asked again next time */ }
     }
     if (!offlineIsOn()) { await removeOffline(); return null; }
-    return { total: files.length, missing };
+    // counted afresh at the end: the cache may have been emptied while it was being filled
+    const after = await caches.open(DATA_CACHE);
+    const found = await Promise.all(files.map(url => after.match(url)));
+    return { total: files.length, missing: found.filter(hit => !hit).length };
   })().finally(() => { saving = null; });
   return saving;
 }
