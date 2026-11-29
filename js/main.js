@@ -139,7 +139,7 @@ async function init() {
     state.defaultSet = Math.max(0, state.sets.findIndex(s => s.id === manifest.default));
     await addScratchBook();
   } catch (err) {
-    showFatal(err);
+    showLoadError(err, 'the puzzles', () => location.reload());
     return;
   }
   // Start where the URL says (?book=L_8x8&puzzle=6, like star battle), else resume at the
@@ -183,12 +183,24 @@ async function addScratchBook() {
   } catch { /* no scratch book */ }
 }
 
-function showFatal(err) {
+// A book (or the list of books) that wouldn't load: say so, with a way to try again. On the published site that almost always
+// means no connection; opened as a file, it means there is no web server.
+function showLoadError(err, what, retry) {
   console.error(err);
-  $('status').className = 'status error';
-  $('status').textContent =
-    `Couldn't load puzzles (${err.message}). Serve this folder over http, e.g. "python3 -m http.server", ` +
-    `rather than opening index.html directly.`;
+  const st = $('status');
+  st.className = 'status error';
+  if (location.protocol === 'file:') {
+    st.textContent = `Couldn't load puzzles (${err.message}). Serve this folder over http, e.g. "python3 -m http.server", ` +
+      'rather than opening index.html directly.';
+    return;
+  }
+  const again = document.createElement('button');
+  again.type = 'button';
+  again.className = 'link-btn';
+  again.textContent = 'Try again';
+  again.addEventListener('click', retry);
+  st.textContent = '';
+  st.append(`Couldn't load ${what}. Check your connection. `, again);
 }
 
 // --- Navigation -------------------------------------------------------------
@@ -197,9 +209,17 @@ async function goTo(setIdx, puzIdx) {
   const token = ++navToken;
   const set = state.sets[setIdx];
   let puzzles;
-  try { puzzles = await ensureLoaded(set); } catch (err) { if (token === navToken) showFatal(err); return; }
+  try {
+    puzzles = await ensureLoaded(set);
+    if (!puzzles.length) throw new Error(`${set.title} has no puzzles`);
+  } catch (err) {
+    if (token !== navToken) return;
+    if (!state.puzzle) { state.setIdx = setIdx; syncBookButton(); }       // nothing on the board yet: name the book that failed
+    if (!set.custom && !set.puzzles?.length) set.puzzles = null;          // so that trying again fetches it again
+    showLoadError(err, set.title, () => goTo(setIdx, puzIdx));
+    return;
+  }
   if (token !== navToken) return;
-  if (!puzzles.length) { showFatal(new Error(`${set.title} has no puzzles`)); return; }
   puzIdx = Math.max(0, Math.min(puzzles.length - 1, puzIdx));
 
   state.setIdx = setIdx;
