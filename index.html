@@ -126,6 +126,7 @@
             <div class="settings-row-text">
               <span class="settings-label">Offline play</span>
               <span class="settings-desc">Saves the app and every puzzle book on this device so it works with no internet connection. Updates show up on the visit after you reconnect.</span>
+              <span class="settings-desc settings-status" id="offline-status" role="status"></span>
             </div>
             <div class="toggle-switch">
               <input type="checkbox" id="setting-offline" role="switch">
@@ -239,31 +240,11 @@
 
   <div id="toast" class="toast-hidden" role="alert" aria-live="polite"></div>
 
-  <script type="module" src="js/main.js"></script>
-  <script>
-    // Offline play is opt-in (Settings). When on, register the service worker (sw.js); when off,
-    // remove any worker and caches left from an earlier visit so the app is always fetched fresh.
-    // Visit once with ?sw=on or ?sw=off to flip the same stored setting by hand.
-    (function () {
-      var KEY = 'pp_offline', on = false;
-      try {
-        var p = new URLSearchParams(location.search).get('sw');
-        if (p === 'on') localStorage.setItem(KEY, '1');
-        if (p === 'off') localStorage.setItem(KEY, '0');
-        on = localStorage.getItem(KEY) === '1';
-      } catch (e) { /* storage unavailable: stay online-only */ }
-      if (!('serviceWorker' in navigator)) return;
-      if (on) {
-        window.addEventListener('load', function () {
-          navigator.serviceWorker.register('sw.js').catch(function (err) { console.warn('Service worker registration failed:', err); });
-        });
-      } else {
-        // getRegistrations() lists every worker on the origin, which other apps share: remove only the one scoped to this folder
-        var own = new URL('./', location.href).href;
-        navigator.serviceWorker.getRegistrations().then(function (regs) { regs.forEach(function (r) { if (r.scope === own) r.unregister(); }); });
-        if (window.caches) caches.keys().then(function (keys) { keys.filter(function (k) { return k.indexOf('pp-') === 0; }).forEach(function (k) { caches.delete(k); }); });
-      }
-    })();
+  <!-- Offline play (see js/offline.js). Its own script, ahead of the app, so ?sw=off works even if the app itself is broken. -->
+  <script type="module">
+    import { boot } from './js/offline.js';
+    boot();
   </script>
+  <script type="module" src="js/main.js"></script>
 </body>
 </html>

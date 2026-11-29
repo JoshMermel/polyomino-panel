@@ -1,4 +1,4 @@
-// Service worker for offline play (opt-in: Settings -> "Offline play"; see index.html and js/main.js).
+// Service worker for offline play (opt-in: Settings -> "Offline play"; see js/offline.js, which registers and removes it).
 //
 // Same design as multiverse star battle's, two kinds of content:
 //  - App shell (HTML/CSS/JS): served instantly from cache. Whenever the page is opened with a
@@ -8,7 +8,7 @@
 //    Bump SHELL_CACHE only to force a hard reset (e.g. when the list of files changes).
 //  - Puzzle data (data/manifest.json, data/*.csv): independent files, so plain per-file
 //    stale-while-revalidate: serve the cached copy, refresh it in the background.
-const SHELL_CACHE = 'pp-shell-v1';
+const SHELL_CACHE = 'pp-shell-v2';
 const DATA_CACHE = 'pp-data-v1';
 
 const APP_SHELL = [
@@ -24,17 +24,26 @@ const APP_SHELL = [
   './js/board.js',
   './js/tile-view.js',
   './js/print.js',
+  './js/offline.js',
 ];
 
 const isDataRequest = url => url.pathname.includes('/data/') && !url.pathname.endsWith('/data/tmp.csv');   // tmp.csv: local scratch book, never cached
 const SHELL_PATHS = new Set(APP_SHELL.map(u => new URL(u, self.location.href).pathname));
 
+// Fetch the whole app shell (past the browser's HTTP cache) and write it to the cache only if every file came through.
+async function cacheShell() {
+  const fetched = await Promise.all(APP_SHELL.map(url =>
+    fetch(url, { cache: 'no-store' }).then(res => {
+      if (!res.ok) throw new Error(`Bad response (${res.status}) for ${url}`);
+      return [url, res];
+    })));
+  const cache = await caches.open(SHELL_CACHE);
+  await Promise.all(fetched.map(([url, res]) => cache.put(url, res)));
+}
+
+// A worker that can't get all of the app doesn't install: the previous one, if any, stays, and the browser tries again later.
 self.addEventListener('install', event => {
-  event.waitUntil(
-    caches.open(SHELL_CACHE)
-      .then(cache => Promise.all(APP_SHELL.map(url => cache.add(url).catch(err => console.warn('[sw] precache failed:', url, err)))))
-      .then(() => self.skipWaiting()),
-  );
+  event.waitUntil(cacheShell().then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
@@ -49,21 +58,9 @@ self.addEventListener('activate', event => {
 let shellUpdate = null;
 function updateShellAtomically() {
   if (shellUpdate) return shellUpdate;
-  shellUpdate = (async () => {
-    try {
-      const fetched = await Promise.all(APP_SHELL.map(url =>
-        fetch(url, { cache: 'no-store' }).then(res => {
-          if (!res.ok) throw new Error(`Bad response (${res.status}) for ${url}`);
-          return [url, res];
-        })));
-      const cache = await caches.open(SHELL_CACHE);
-      await Promise.all(fetched.map(([url, res]) => cache.put(url, res)));
-    } catch (err) {
-      console.warn('[sw] shell refresh skipped (staying on the cached version):', err);
-    } finally {
-      shellUpdate = null;
-    }
-  })();
+  shellUpdate = cacheShell()
+    .catch(err => console.warn('[sw] shell refresh skipped (staying on the cached version):', err))
+    .finally(() => { shellUpdate = null; });
   return shellUpdate;
 }
 

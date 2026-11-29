@@ -77,7 +77,7 @@ function loadWorker() {
   return { caches, dispatch, get };
 }
 
-const SHELL = ['', 'index.html', 'style.css', 'js/main.js', 'js/logic.js', 'js/topology.js', 'js/hex_shapes.js', 'js/tri_shapes.js', 'js/rating.js', 'js/board.js', 'js/tile-view.js', 'js/print.js'];
+const SHELL = ['', 'index.html', 'style.css', 'js/main.js', 'js/logic.js', 'js/topology.js', 'js/hex_shapes.js', 'js/tri_shapes.js', 'js/rating.js', 'js/board.js', 'js/tile-view.js', 'js/print.js', 'js/offline.js'];
 function resetNetwork(version = 'v1') {
   network.online = true; network.failing.clear(); network.files.clear();
   for (const f of SHELL) network.files.set(BASE + f, `${f || 'index.html'} ${version}`);
@@ -91,7 +91,7 @@ test('sw: install precaches the whole app shell', async () => {
   resetNetwork();
   const sw = loadWorker();
   await sw.dispatch('install');
-  const keys = (await (await sw.caches.open('pp-shell-v1')).keys()).map(r => r.url);
+  const keys = (await (await sw.caches.open('pp-shell-v2')).keys()).map(r => r.url);
   for (const f of SHELL.filter(Boolean)) assert.ok(keys.includes(BASE + f), `${f} cached`);
 });
 
@@ -127,6 +127,14 @@ test('sw: puzzle books are served from cache offline once seen (stale-while-reva
   await assert.rejects(unseen.response, /Offline and no cached copy/);
 });
 
+test('sw: an install that cannot get every file fails, leaving nothing half cached', async () => {
+  resetNetwork();
+  network.failing.add(BASE + 'js/board.js');
+  const sw = loadWorker();
+  await assert.rejects(sw.dispatch('install'), /Bad response \(404\)/);
+  assert.equal((await (await sw.caches.open('pp-shell-v2')).keys()).length, 0);
+});
+
 test('sw: a shell refresh is all-or-nothing', async () => {
   resetNetwork('v1');
   const sw = loadWorker();
@@ -156,7 +164,7 @@ test('sw: activate drops old shell caches but keeps puzzle books; foreign and no
   await sw.dispatch('activate');
   const names = await sw.caches.keys();
   assert.ok(!names.includes('pp-shell-v0'));
-  assert.ok(names.includes('pp-data-v1') && names.includes('pp-shell-v1') && names.includes('some-other-app'));
+  assert.ok(names.includes('pp-data-v1') && names.includes('pp-shell-v2') && names.includes('some-other-app'));
   const post = await sw.dispatch('fetch', { request: { url: BASE + 'x', method: 'POST', mode: 'cors' } });
   assert.equal(post.handled, false);
   const foreign = await sw.dispatch('fetch', { request: { url: 'https://example.com/data/x.csv', method: 'GET', mode: 'cors' } });
@@ -168,13 +176,13 @@ test('sw: stray same-origin requests pass through without being cached', async (
   network.files.set(BASE + 'favicon.ico', 'icon');
   const sw = loadWorker();
   await sw.dispatch('install');
-  const before = (await (await sw.caches.open('pp-shell-v1')).keys()).length;
+  const before = (await (await sw.caches.open('pp-shell-v2')).keys()).length;
   const icon = await sw.get('favicon.ico');
   assert.equal(await body(icon.response), 'icon');
   const withQuery = await sw.get('js/main.js?v=99');           // a known file with a query string: served from cache
   assert.equal(await body(withQuery.response), 'js/main.js v1');
   await new Promise(r => setTimeout(r, 10));                    // let any background cache.put land
-  assert.equal((await (await sw.caches.open('pp-shell-v1')).keys()).length, before);
+  assert.equal((await (await sw.caches.open('pp-shell-v2')).keys()).length, before);
 });
 
 test('sw: the app shell lists every module the page imports', () => {

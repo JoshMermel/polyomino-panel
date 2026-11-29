@@ -10,6 +10,7 @@ import { Board } from './board.js';
 import { renderTileInfo, tileShapeSvg } from './tile-view.js';
 import { RULES, TIERS, TIER_INFO, beyondHints, rankPeeks } from './rating.js';
 import { parseSelection, planPrint, buildPrintRoot } from './print.js';
+import { offlineSupported, offlineIsOn, setOfflineOn, removeOffline, saveForOffline } from './offline.js';
 
 const $ = id => document.getElementById(id);
 
@@ -85,6 +86,32 @@ function clearSaves() {
   } catch { /* ignore */ }
 }
 
+// --- Offline play -----------------------------------------------------------
+const showOfflineStatus = text => { $('offline-status').textContent = text; };
+
+// Save whatever of the app and the books isn't on the device yet, and say in Settings what is there.
+async function saveOffline() {
+  const books = state.sets.filter(s => !s.custom && s.id !== 'tmp');
+  if (!books.length) return null;                                 // no manifest yet
+  showOfflineStatus('Saving the books…');
+  let result;
+  try {
+    result = await saveForOffline(['data/manifest.json', ...books.map(s => `data/${s.file}`)]);
+  } catch (err) {
+    showOfflineStatus('Not saved on this device yet.');
+    throw err;
+  }
+  if (!result) showOfflineStatus('');
+  else if (result.missing) showOfflineStatus(`Not fully saved: ${result.missing} of ${result.total} files are missing.`);
+  else showOfflineStatus(`Saved on this device: the app and all ${books.length} books.`);
+  return result;
+}
+
+// The quiet version, for page load and for coming back online: only when the setting is on.
+function keepOfflineCopy() {
+  if (offlineSupported() && offlineIsOn()) saveOffline().catch(err => console.warn('Offline copy not saved:', err));
+}
+
 // --- Loading puzzle sets ----------------------------------------------------
 async function fetchText(url) {
   const res = await fetch(url);
@@ -122,6 +149,7 @@ async function init() {
   const bookIdx = state.sets.findIndex(s => s.id === params.get('book'));
   if (bookIdx >= 0) {
     await goTo(bookIdx, (parseInt(params.get('puzzle'), 10) || 1) - 1);
+    keepOfflineCopy();
     return;
   }
   try {
@@ -135,6 +163,7 @@ async function init() {
     }
   } catch { /* ignore */ }
   await goTo(setIdx, puzIdx);
+  keepOfflineCopy();
 }
 
 // On localhost only: data/tmp.csv (git-ignored; write it with toCsv) shows up as a "tmp" book, for looking
@@ -1064,48 +1093,36 @@ function bindControls() {
     if (state.puzzle) renderTileInfo($('tile-info'), state.puzzle.tile);       // its tooltip names the colour of the cells to tile
   });
 
-  // Offline play: register / remove the service worker (sw.js) and keep every book cached.
+  // Offline play: register / remove the service worker (sw.js) and keep every book cached (js/offline.js).
   const offline = $('setting-offline');
-  offline.checked = store.get('pp_offline') === '1';
+  offline.checked = offlineIsOn();
   offline.addEventListener('change', async () => {
-    if (!('serviceWorker' in navigator)) {
+    if (!offlineSupported()) {
       offline.checked = false;
-      showToast('Offline play is not supported in this browser.', 'error', 3000);
+      showToast(window.isSecureContext ? 'Offline play is not supported in this browser.' : 'Offline play needs the https:// address.', 'error', 3000);
       return;
     }
-    store.set('pp_offline', offline.checked ? '1' : '0');
+    setOfflineOn(offline.checked);
     try {
       if (offline.checked) {
-        await navigator.serviceWorker.register('sw.js');
-        await navigator.serviceWorker.ready;
-        // The worker only caches what passes through it, so wait until it controls this page.
-        if (!navigator.serviceWorker.controller) {
-          await new Promise(resolve => {
-            const timer = setTimeout(resolve, 4000);
-            navigator.serviceWorker.addEventListener('controllerchange', () => { clearTimeout(timer); resolve(); }, { once: true });
-          });
-        }
-        if (!navigator.serviceWorker.controller) {
-          showToast('Offline play is on. Reload the page once to finish saving the books.', 'info', 5000);
-          return;
-        }
-        const books = state.sets.filter(s => !s.custom);
-        await fetchText('data/manifest.json');
-        for (const b of books) await fetchText(`data/${b.file}`);          // the worker caches each as it passes
-        showToast(`Offline play is on: the app and all ${books.length} books are saved on this device.`, 'success', 3500);
+        const result = await saveOffline();
+        if (!result) return;                                      // switched off again meanwhile
+        if (result.missing) showToast("Offline play is on, but some books couldn't be saved. They'll be fetched next time.", 'error', 5000);
+        else showToast('Offline play is on: the app and every book are saved on this device.', 'success', 3500);
       } else {
-        const own = new URL('./', location.href).href;           // other apps on this origin have workers too: only ours goes
-        (await navigator.serviceWorker.getRegistrations()).filter(r => r.scope === own).forEach(r => r.unregister());
-        (await caches.keys()).filter(k => k.startsWith('pp-')).forEach(k => caches.delete(k));
+        showOfflineStatus('');
+        await removeOffline();
         showToast('Offline play is off.', 'info', 2500);
       }
     } catch (err) {
       console.error(err);
       offline.checked = false;
-      store.set('pp_offline', '0');
+      setOfflineOn(false);
+      showOfflineStatus('');
       showToast('Could not turn offline play on.', 'error', 3000);
     }
   });
+  window.addEventListener('online', keepOfflineCopy);             // back on a connection: fetch whatever is still missing
 
   // Clear saves: first click asks "Are you sure?" (reverts after 4 s), second click erases.
   const clearBtn = $('clear-saves-btn');
