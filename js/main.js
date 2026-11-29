@@ -526,7 +526,7 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 function checkSoFar() {
   const solution = solutionFor(state.puzzle);
   if (!solution) {
-    showToast("Can't check: this puzzle has no unique solution.", 'error', 3000);
+    showToast("Can't check: no single solution was found for this puzzle.", 'error', 3000);
     return;
   }
   const marks = Object.values(state.edges).reduce((total, a) => total + a.reduce((n, v) => n + (v ? 1 : 0), 0), 0);

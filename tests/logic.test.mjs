@@ -5,7 +5,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import {
   getOrientations, resolveShape, tileSize, parseCsv, toCsv, solve, searchTilings, countSolutions,
   analyze, edgesFromSolution, setEdge, getEdge, isPlayableEdge, EDGE_EMPTY, EDGE_LINE, EDGE_CROSS,
-  checkMarks, crossHints, getSolution, playableEdges, puzzleHash, labelString,
+  checkMarks, crossHints, getSolution, isSolutionOf, playableEdges, puzzleHash, labelString,
   consistentPlacements, forcedTile, lookaheadTile, shapeName, SHAPES, newEdges, edgeCells,
   cellsFormTile, tileOutline, tileInterior, allForcedTiles, allLookaheadTiles, findPocketContradiction,
   edgeDeduction, allEdgeDeductions, crossDeduction, allCrossDeductions, allPocketDeductions, tileErasure, solveWithGivens, parseGivens, givensString, givensRuleOutTile, eliminateTile, allEliminateTiles, chainTile, allChainTiles, LOOKAHEAD_PARITY, findContradiction,
@@ -204,6 +204,31 @@ test('checkMarks / crossHints / getSolution', () => {
   assert.ok(!hints.some(([k, r, c]) => k === gapEdge[0] && r === gapEdge[1] && c === gapEdge[2]));
   // A puzzle with no unique solution has none to give.
   assert.equal(getSolution({ rows: 4, cols: 6, tile: 'L', grid: '.'.repeat(24), solution: '' }), null);
+});
+
+test('getSolution: a stored solution is only used if it is one, and a computed one respects the given edges', () => {
+  const p = data('L_6x6.csv')[0];
+  assert.ok(isSolutionOf(p, p.solution));
+  const open = [...p.grid].map((ch, i) => [ch, i]).filter(([ch]) => ch === '.').map(([, i]) => i);
+  const relabelled = [...p.solution];
+  relabelled[open[0]] = '9';                                      // one cell split off its tile
+  const wrong = relabelled.join('');
+  assert.ok(!isSolutionOf(p, wrong));
+  assert.ok(!isSolutionOf(p, p.solution.slice(1)));
+  assert.ok(!isSolutionOf(p, '#' + p.solution.slice(1)) || p.grid[0] === '#');
+  assert.equal(getSolution({ ...p, solution: wrong }), p.solution);   // worked out instead
+  // two ways to cut a 2x2 board into dominoes: a given edge picks one
+  const square = { rows: 2, cols: 2, tile: 'I2', grid: '....', solution: '' };
+  assert.equal(getSolution(square), null);
+  const given = { ...square, givens: [['L', 'h', 1, 0]] };
+  assert.equal(getSolution(given), 'AABB');
+  assert.ok(!isSolutionOf(given, 'ABAB'));                          // a tiling, but across the given line
+});
+
+test('getSolution gives up, rather than searching for ever, on a board it cannot settle', () => {
+  const grid = `#${'.'.repeat(98)}#`;                             // dominoes, two opposite corners gone: impossible, slow to prove
+  assert.equal(getSolution({ rows: 10, cols: 10, tile: 'I2', grid, solution: '' }, 10000), null);
+  assert.equal(getSolution({ rows: 10, cols: 10, tile: 'I2', grid, solution: '' }), null);
 });
 
 test('puzzleHash depends on content only, and is stable', () => {

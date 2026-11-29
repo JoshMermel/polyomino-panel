@@ -696,12 +696,37 @@ export function playableEdges(puzzle) {
   return out;
 }
 
-// The puzzle's solution string: the stored one if present, otherwise computed
-// when the puzzle has exactly one solution. null if neither is available.
-export function getSolution(puzzle) {
-  if (puzzle.solution && puzzle.solution.length === puzzle.grid.length) return puzzle.solution;
-  const sols = solve(puzzle, 2);
-  return sols.length === 1 ? sols[0] : null;
+// Is `solution` really a solution: blocked cells where the board has them, every group of touching cells with the same label
+// one of the tile shapes, and the given edges respected? (Whether it is the only one is not checked.)
+export function isSolutionOf(puzzle, solution) {
+  const { cols, grid } = puzzle;
+  if (solution.length !== grid.length || [...grid].some((ch, i) => (ch === BLOCKED) !== (solution[i] === BLOCKED))) return false;
+  const topo = topologyOf(puzzle);
+  const seen = new Set();
+  for (let start = 0; start < grid.length; start++) {
+    if (grid[start] === BLOCKED || seen.has(start)) continue;
+    const tile = [start];
+    seen.add(start);
+    for (let k = 0; k < tile.length; k++) {
+      const r = Math.floor(tile[k] / cols), c = tile[k] % cols;
+      for (const { dr, dc } of topo.dirsAt(r, c)) {
+        const j = (r + dr) * cols + c + dc;
+        if (c + dc >= 0 && c + dc < cols && j >= 0 && j < grid.length && !seen.has(j) && solution[j] === solution[start]) { seen.add(j); tile.push(j); }
+      }
+    }
+    if (!cellsFormTile(puzzle, tile)) return false;
+  }
+  return matchesGivens(puzzle, solution);
+}
+
+// The puzzle's solution string: the stored one if it is a solution, otherwise computed when the puzzle has exactly one.
+// null if neither is available. The search is bounded (it runs on the page's main thread, and a hand-made file can hold a
+// board it would chew on for minutes): a puzzle too hard to settle within the budget has no solution to give.
+export const SOLVE_BUDGET = 5e6;     // search nodes: under a second here, a few on a slow phone; shipped puzzles need a few thousand at most
+export function getSolution(puzzle, budget = SOLVE_BUDGET) {
+  if (puzzle.solution && isSolutionOf(puzzle, puzzle.solution)) return puzzle.solution;
+  const { tilings, aborted } = searchTilings(puzzle, { limit: 2, budget, givens: puzzle.givens });
+  return !aborted && tilings.length === 1 ? labelString(tilings[0]) : null;
 }
 
 // Compare the player's marks with the solution. A line is wrong where the
