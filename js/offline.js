@@ -18,9 +18,19 @@ export function boot() {
   else removeOffline().catch(err => console.warn('Could not remove the offline copy:', err));
 }
 
+let saving = null;                     // the save in progress (saveForOffline), shared by everyone who asks while it runs
+let removals = 0;                      // a save that was begun before a removal is abandoned
+let removing = Promise.resolve();      // the latest removal: a new save waits for it to finish
+
+export function removeOffline() {
+  removals++;
+  saving = null;
+  return (removing = removeOwn());
+}
+
 // Remove this app's worker and caches, and nothing else: the origin is shared with other apps, and getRegistrations() lists
 // all of their workers too.
-export async function removeOffline() {
+async function removeOwn() {
   const own = new URL('./', location.href).href;
   const regs = await navigator.serviceWorker.getRegistrations();
   await Promise.all(regs.filter(r => r.scope === own).map(r => r.unregister()));
@@ -55,25 +65,45 @@ function ensureShell(worker, patience = 30000) {
   });
 }
 
-// Make sure the app and every file in `files` (the manifest and the books) are on the device, fetching what is missing, and
-// report what is really in the cache: { total, missing }. Rejects if the worker can't be set up; resolves to null if offline
-// play was turned off meanwhile. The page writes the cache itself, so it need not wait for the worker to take control of it.
-let saving = null;
+// One save: register the worker, then fetch whatever isn't cached yet. The page writes the cache itself, so it need not
+// wait for the worker to take control of it.
+async function save(files, abandoned) {
+  await removing.catch(() => {});                    // one still under way would take the new worker with it
+  if (abandoned()) return null;
+  const reg = await navigator.serviceWorker.register('sw.js');
+  await ensureShell(await activated(reg));
+  const cache = await caches.open(DATA_CACHE);
+  for (const url of files) {                         // one at a time: asked for all at once, a small server refuses some
+    if (abandoned()) return null;
+    try {
+      if (!(await cache.match(url))) await cache.add(url);
+    } catch { /* offline, or no room: asked again next time */ }
+  }
+  // counted afresh at the end: the cache may have been emptied while it was being filled
+  const after = await caches.open(DATA_CACHE);
+  const found = await Promise.all(files.map(url => after.match(url)));
+  return { total: files.length, missing: found.filter(hit => !hit).length };
+}
+
+// Make sure the app and every file in `files` (the manifest and the books) are on the device, and report what is really in
+// the cache: { total, missing }. Rejects if the worker can't be set up.
+// A save is abandoned when offline play is turned off, or removed (even if it is on again by now: that is a new save's job).
+// An abandoned save stops downloading and resolves to null, whatever else happens to it.
 export function saveForOffline(files) {
-  saving ??= (async () => {
-    const reg = await navigator.serviceWorker.register('sw.js');
-    await ensureShell(await activated(reg));
-    const cache = await caches.open(DATA_CACHE);
-    for (const url of files) {                       // one at a time: asked for all at once, a small server refuses some
-      try {
-        if (!(await cache.match(url))) await cache.add(url);
-      } catch { /* offline, or no room: asked again next time */ }
+  if (saving) return saving;
+  const begun = removals;
+  const abandoned = () => removals !== begun || !offlineIsOn();
+  const run = (async () => {
+    let report;
+    try {
+      report = await save(files, abandoned);
+    } catch (err) {
+      if (!abandoned()) throw err;
     }
-    if (!offlineIsOn()) { await removeOffline(); return null; }
-    // counted afresh at the end: the cache may have been emptied while it was being filled
-    const after = await caches.open(DATA_CACHE);
-    const found = await Promise.all(files.map(url => after.match(url)));
-    return { total: files.length, missing: found.filter(hit => !hit).length };
-  })().finally(() => { saving = null; });
-  return saving;
+    if (!abandoned()) return report;
+    if (!offlineIsOn()) await removeOffline();       // still off: clear away whatever this save put back
+    return null;
+  })().finally(() => { if (saving === run) saving = null; });
+  saving = run;
+  return run;
 }

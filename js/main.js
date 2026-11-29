@@ -112,8 +112,9 @@ async function saveOffline() {
     showOfflineStatus('Not saved on this device yet.');
     throw err;
   }
-  if (!result) showOfflineStatus('');
-  else if (result.missing) showOfflineStatus(`Not fully saved: ${result.missing} of ${result.total} files are missing.`);
+  if (!result) {                                                  // abandoned; if on again, the status is the new save's
+    if (!offlineIsOn()) showOfflineStatus('');
+  } else if (result.missing) showOfflineStatus(`Not fully saved: ${result.missing} of ${result.total} files are missing.`);
   else showOfflineStatus(`Saved on this device: the app and all ${books.length} books.`);
   return result;
 }
@@ -1140,7 +1141,7 @@ function bindControls() {
     try {
       if (offline.checked) {
         const result = await saveOffline();
-        if (!result) return;                                      // switched off again meanwhile
+        if (!result) return;                                      // abandoned: switched off meanwhile
         if (result.missing) showToast("Offline play is on, but some books couldn't be saved. They'll be fetched next time.", 'error', 5000);
         else showToast('Offline play is on: the app and every book are saved on this device.', 'success', 3500);
       } else {
