@@ -45,7 +45,7 @@ export const TIER_INFO = {
 };
 
 // Puzzles the deduction rules can't finish (their `rules` value is 'unsolved'): the Expert tier. They are also
-// flagged "no logical hints" in the app so a player knows the hints will run dry.
+// flagged "hints run out" in the app so a player knows the hints will run dry.
 export const beyondHints = puzzle => puzzle.rules === 'unsolved';
 
 // The rule table. THIS is where rules are binned into tiers and given weights: to

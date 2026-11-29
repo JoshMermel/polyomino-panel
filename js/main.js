@@ -17,9 +17,19 @@ const $ = id => document.getElementById(id);
 // --- localStorage (may be unavailable, e.g. private mode) -------------------
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
-  set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (err) { warnStorage(err); } },
   del(k) { try { localStorage.removeItem(k); } catch { /* ignore */ } },
 };
+
+// Say once that progress isn't being kept (storage blocked, or full: the quota is shared by every app on the site).
+let storageWarned = false;
+function warnStorage(err) {
+  if (storageWarned) return;
+  storageWarned = true;
+  console.warn('Could not save:', err);
+  // after the current action: loading a puzzle or making a mark clears any toast on screen
+  setTimeout(() => showToast("Your progress isn't being saved: this browser's storage is blocked or full.", 'error', 6000), 0);
+}
 
 // Edges <-> string for storage: the digits of each edge kind, joined with "|" (square: "<h digits>|<v digits>").
 const packEdges = e => Object.values(e).map(a => a.join('')).join('|');
@@ -47,6 +57,7 @@ const state = {
   stepHints: store.get('pp_stepHints') !== '0',   // on unless turned off: Hint escalates (where to look, then the move)
   undo: [],            // each entry: {changes: [{kind,r,c,from,to}]}
   redo: [],
+  histories: new Map(),  // puzzle hash -> {undo, redo, marks}: the history of puzzles left behind, while the page is open
   showTiles: store.get('pp_showTiles') !== '0',
 };
 
@@ -222,15 +233,19 @@ async function goTo(setIdx, puzIdx) {
   if (token !== navToken) return;
   puzIdx = Math.max(0, Math.min(puzzles.length - 1, puzIdx));
 
+  if (state.puzzle) state.histories.set(hashOf(state.puzzle), { undo: state.undo, redo: state.redo, marks: packEdges(state.edges) });
   state.setIdx = setIdx;
   state.puzIdx = puzIdx;
   state.puzzle = puzzles[puzIdx];
-  state.undo = [];
   state.lastEdit = null;
-  state.redo = [];
 
   const saved = unpackEdges(state.puzzle, store.get(saveKey(state.puzzle)));
   state.edges = saved || newEdges(state.puzzle);
+  // Coming back to a puzzle keeps its undo history, as long as the marks are still the ones it was left with.
+  const kept = state.histories.get(hashOf(state.puzzle));
+  const same = kept?.marks === packEdges(state.edges);
+  state.undo = same ? kept.undo : [];
+  state.redo = same ? kept.redo : [];
 
   store.set('pp2_last', JSON.stringify({ set: set.id, hash: hashOf(state.puzzle) }));
   updateUrlParams(set, puzIdx);
@@ -265,8 +280,7 @@ function updateFeedbackLink() {
   link.href = url.href;
 }
 
-// Previous / next puzzle in the current book. Stops at the ends (reloading the same puzzle
-// would wipe the undo history for nothing).
+// Previous / next puzzle in the current book. Stops at the ends.
 const step = d => {
   const i = state.puzIdx + d;
   if (i < 0 || i >= (curSet().puzzles?.length ?? 0)) return;
@@ -308,8 +322,8 @@ function renderTier(puzzle) {
   if (beyondHints(puzzle)) {
     const note = document.createElement('span');
     note.className = 'tier-beyond';
-    note.textContent = ' · no logical hints';
-    note.title = "The hint rules can't finish this puzzle on their own, so Hint will run out of logical steps.";
+    note.textContent = ' · hints run out';
+    note.title = "The hint rules can't finish this puzzle on their own: Hint helps part of the way, then runs out of logical steps.";
     el.append(note);
   }
 }
@@ -345,8 +359,8 @@ function commit(changes) {
 // Everything is deterministic (no timing involved). Where a press lands decides
 // the gesture:
 //
-//  * on an EDGE: a tap cycles it empty -> line -> ✕ -> empty. Dragging from an
-//    edge does nothing (it was only ever done by accident).
+//  * on an EDGE: a tap cycles it empty -> line -> ✕ -> empty. A press that moves
+//    off becomes a cell drag starting in the cell it landed in (see board.js).
 //  * on a CELL: drag across cells; if the cells you covered form exactly the
 //    tile (any rotation/reflection), releasing draws every outline line of that
 //    tile. Anything else is ignored.
@@ -1161,6 +1175,9 @@ function bindControls() {
     }
     disarmClear();
     clearSaves();
+    state.histories.clear();
+    state.undo = [];                              // Undo must not bring the erased marks back
+    state.redo = [];
     await goTo(state.setIdx, state.puzIdx);       // reload the current puzzle, now blank
     showToast('Saved progress cleared.', 'success', 2500);
   });

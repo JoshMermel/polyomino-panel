@@ -50,7 +50,7 @@ for (const [tile, ps] of pools) pools.set(tile, [...ps.filter(p => kept.has(puzz
 
 // Each kind's count is shared among its shapes by weight (tools/lib/tile_weights.mjs: the rigid pentominoes weigh
 // a third), each giving its sparsest puzzles; a shape with too few gives up what it cannot supply. A "stuck"
-// puzzle (no logical hints) is skipped once the allowance is used up.
+// puzzle (hints run out) is skipped once the allowance is used up.
 let stuckLeft = Math.floor(maxStuck * (wantSingle + wantPairs)) - keptBook.filter(beyondHints).length;
 function pick(kind, want) {
   const shapes = [...pools].filter(([tile]) => tileSpecs(tile).length === kind);

@@ -1359,7 +1359,7 @@ test('books: no puzzle is in two books; each book is one size and shape count, r
       }
     }
   }
-  // the Expert tier is exactly the puzzles with no logical hints
+  // the Expert tier is exactly the puzzles with hints run out
   for (const book of manifest.books) {
     for (const p of data(book.file)) assert.equal(p.tier === 'Expert', p.rules === 'unsolved', `${book.id}/${p.name}: Expert iff unsolved`);
   }
@@ -1495,7 +1495,7 @@ test('given edges rule out dragged tiles that contradict them', () => {
 test('rankPeeks puts the peek that unlocks the most logical steps first, keeps ties in the given order, and honours its budget', () => {
   // a puzzle the rules cannot finish: walk the rules until they stall, then rank the crosses the solution allows
   const stuck = data('one-8.csv').find(p => p.rules === 'unsolved');
-  assert.ok(stuck, 'one-8 has a "no logical hints" puzzle');
+  assert.ok(stuck, 'one-8 has a "hints run out" puzzle');
   const edges = newEdges(stuck);
   for (let guard = 0; guard < 500; guard++) {
     const found = RULES.map(r => r.find(stuck, edges)).find(Boolean);
