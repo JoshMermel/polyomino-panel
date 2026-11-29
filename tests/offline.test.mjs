@@ -12,10 +12,13 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 function browser({ stored = null, query = '', installs = true, shell = true, cached = [], net = [] } = {}) {
   const reg = scope => ({ scope, gone: false, async unregister() { this.gone = true; return true; } });
   const regs = ['https://example.test/', 'https://example.test/other-app/', BASE, 'https://example.test/polyomino-panel-2/'].map(reg);
-  const stores = new Map([['pp-shell-v2', new Set(shell ? [abs('./index.html')] : [])], ['pp-data-v1', new Set(cached.map(abs))], ['msb-shell', new Set()]]);
+  const stores = new Map([['pp-shell-v2', new Set()], ['pp-data-v1', new Set(cached.map(abs))], ['msb-shell', new Set()]]);
   const settings = new Map(stored === null ? [] : [['pp_offline', stored]]);
   const fetched = [], online = new Set(net.map(abs)), registered = [], loadHandlers = [];
-  const worker = { state: 'installing', handlers: [], addEventListener(_, fn) { this.handlers.push(fn); } };
+  const worker = {
+    state: 'installing', handlers: [], addEventListener(_, fn) { this.handlers.push(fn); },
+    postMessage: (message, [port]) => { assert.equal(message, 'ensure-shell'); port.postMessage(shell); port.close(); },
+  };
   const globals = {
     location: new URL(`${BASE}index.html${query}`),
     localStorage: { getItem: k => settings.get(k) ?? null, setItem: (k, v) => settings.set(k, v) },
@@ -31,7 +34,6 @@ function browser({ stored = null, query = '', installs = true, shell = true, cac
     caches: {
       keys: async () => [...stores.keys()],
       delete: async name => stores.delete(name),
-      match: async url => ([...stores.values()].some(s => s.has(abs(url))) ? {} : undefined),
       open: async name => {
         if (!stores.has(name)) stores.set(name, new Set());
         const s = stores.get(name);

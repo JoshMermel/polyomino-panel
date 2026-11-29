@@ -135,6 +135,21 @@ test('sw: an install that cannot get every file fails, leaving nothing half cach
   assert.equal((await (await sw.caches.open('pp-shell-v2')).keys()).length, 0);
 });
 
+test('sw: asked by the page, the worker refills a cache that was removed under it, and says whether it could', async () => {
+  resetNetwork();
+  const sw = loadWorker();
+  await sw.dispatch('install');
+  const ask = async () => { const replies = []; await sw.dispatch('message', { data: 'ensure-shell', ports: [{ postMessage: ok => replies.push(ok) }] }); return replies; };
+  await sw.caches.delete('pp-shell-v2');
+  network.online = false;
+  assert.deepEqual(await ask(), [false]);
+  network.online = true;
+  assert.deepEqual(await ask(), [true]);
+  assert.equal((await (await sw.caches.open('pp-shell-v2')).keys()).length, SHELL.length);
+  network.online = false;
+  assert.deepEqual(await ask(), [true]);                        // all there: nothing to fetch
+});
+
 test('sw: a shell refresh is all-or-nothing', async () => {
   resetNetwork('v1');
   const sw = loadWorker();

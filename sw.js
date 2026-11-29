@@ -55,6 +55,20 @@ self.addEventListener('activate', event => {
   );
 });
 
+// The page asks (js/offline.js) whether the whole app is cached, and has it fetched if not: the caches can be removed under
+// a worker that is still running (offline play switched off, then on again, without a reload), which installs nothing anew.
+async function ensureShell() {
+  const cache = await caches.open(SHELL_CACHE);
+  const have = await Promise.all(APP_SHELL.map(url => cache.match(url)));
+  if (have.some(hit => !hit)) await cacheShell();
+}
+
+self.addEventListener('message', event => {
+  if (event.data !== 'ensure-shell') return;
+  const reply = ok => event.ports[0].postMessage(ok);
+  event.waitUntil(ensureShell().then(() => reply(true), () => reply(false)));
+});
+
 let shellUpdate = null;
 function updateShellAtomically() {
   if (shellUpdate) return shellUpdate;

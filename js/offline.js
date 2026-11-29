@@ -28,18 +28,30 @@ export async function removeOffline() {
   await Promise.all(keys.filter(k => k.startsWith('pp-')).map(k => caches.delete(k)));
 }
 
-// Resolves once the registration has an active worker; rejects if its install fails (sw.js installs all of the app or none).
+// Resolves to the registration's active worker, once it has one; rejects if its install fails (sw.js installs all of the
+// app or none).
 function activated(reg) {
-  if (reg.active) return Promise.resolve();
+  if (reg.active) return Promise.resolve(reg.active);
   const worker = reg.installing ?? reg.waiting;
   return new Promise((resolve, reject) => {
     const check = () => {
-      if (worker.state === 'activated') resolve();
+      if (worker.state === 'activated') resolve(worker);
       else if (worker.state === 'redundant') reject(new Error('the service worker did not install'));
     };
     if (!worker) { reject(new Error('there is no service worker')); return; }
     worker.addEventListener('statechange', check);
     check();
+  });
+}
+
+// Ask the worker to make sure the whole app is in the cache (it knows the list of files).
+function ensureShell(worker, patience = 30000) {
+  return new Promise((resolve, reject) => {
+    const { port1, port2 } = new MessageChannel();
+    const done = ok => { clearTimeout(timer); port1.close(); if (ok) resolve(); else reject(new Error('the app files are not in the cache')); };
+    const timer = setTimeout(done, patience, false);
+    port1.onmessage = event => done(event.data);
+    worker.postMessage('ensure-shell', [port2]);
   });
 }
 
@@ -50,17 +62,17 @@ let saving = null;
 export function saveForOffline(files) {
   saving ??= (async () => {
     const reg = await navigator.serviceWorker.register('sw.js');
-    await activated(reg);
-    if (!(await caches.match('./index.html'))) throw new Error('the app files are not in the cache');
+    await ensureShell(await activated(reg));
     const cache = await caches.open(DATA_CACHE);
-    const saved = await Promise.all(files.map(async url => {
+    let missing = 0;
+    for (const url of files) {                       // one at a time: asked for all at once, a small server refuses some
       try {
         if (!(await cache.match(url))) await cache.add(url);
-        return Boolean(await cache.match(url));
-      } catch { return false; }                     // offline, or no room: asked again next time
-    }));
+        if (!(await cache.match(url))) missing++;
+      } catch { missing++; }                         // offline, or no room: asked again next time
+    }
     if (!offlineIsOn()) { await removeOffline(); return null; }
-    return { total: files.length, missing: saved.filter(ok => !ok).length };
+    return { total: files.length, missing };
   })().finally(() => { saving = null; });
   return saving;
 }
