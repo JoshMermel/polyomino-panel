@@ -13,3 +13,5 @@ jobs:
         with:
           node-version: 22
       - run: node --test tests/*.test.mjs
+        env:
+          FULL_TESTS: '1'   # every sweep over the published data in full (locally the slowest are sampled)

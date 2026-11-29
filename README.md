@@ -142,7 +142,7 @@ L_6x6_01,6,6,L,#.....#...#.............#...........,#AAABB#ACC#BDDDCEBDFGCEH#FGE
 | `tools/rescore_library.mjs` | Re-rate every pool after the rules or weights change |
 | `tools/build_books.mjs`, `tools/books/collections.json`, `tools/books/recipes.json`, `tools/lib/pick.mjs` | Build books from the pools (collections = the books; recipes = which shapes and sizes the pools cover) |
 | `tools/bench_solvers.mjs` | Solver benchmark (see below) |
-| `tests/` | `node --test tests/*.test.mjs` |
+| `tests/` | `node --test tests/*.test.mjs` samples the slowest sweeps over the published books; `FULL_TESTS=1 node --test tests/*.test.mjs` runs them in full (CI does, and so should you before pushing a change to the books or the rules) |
 
 ## Grid topologies
 

@@ -29,6 +29,10 @@ const library = () => libraryCache ??= manifestOf().books.flatMap(b => parseCsv(
 // the book tests look at an evenly spread sample plus the first and last few of each book. The builder
 // (tools/build_books.mjs) already checks every puzzle's solution when it builds a book.
 const sampled = (list, every = 8) => list.filter((_, i) => i % every === 0 || i < 4 || i >= list.length - 4);
+// The slowest sweeps over the published data look at a thinner sample unless FULL_TESTS=1 (which CI sets: see
+// .github/workflows/test.yml). Run them in full before pushing a change to the books or to the rules.
+const FULL = process.env.FULL_TESTS === '1';
+const depth = (full, quick) => (FULL ? full : quick);
 // A book's puzzles by file name. Books mix shapes and board sizes now, so a name like 'L_6x6.csv'
 // (the old per-shape books) means "every published puzzle with that tile and size", easiest first.
 const data = name => {
@@ -430,7 +434,7 @@ test('every set in the manifest loads, has unique solutions, and hints stay soun
     assert.ok(manifest.groups.some(g => g.name === set.group), `${set.id}: group ${set.group} is listed`);
     const puzzles = data(set.file);
     assert.equal(puzzles.length, set.count, set.id);
-    for (const p of sampled(puzzles, 6)) {
+    for (const p of sampled(puzzles, depth(6, 30))) {
       const sols = solveWithGivens(p, 2);
       assert.equal(sols.length, 1, `${set.id}/${p.name}`);
       assert.equal(sols[0], p.solution, `${set.id}/${p.name}`);
@@ -550,7 +554,8 @@ test('sortByRules renumbers and sorts; every shipped book is sorted and its stor
   const manifest = JSON.parse(readFileSync(new URL('../data/manifest.json', import.meta.url), 'utf8'));
   for (const book of manifest.books) {
     const ps = data(book.file);
-    for (const p of sampled(ps, 12)) {                        // the stored rating columns are current
+    // (rating the hardest puzzles is most of the time, so the quick run skips the always-included ends)
+    for (const p of FULL ? sampled(ps, 12) : ps.filter((_, i) => i % 40 === 7)) {   // the stored rating columns are current
       const r = ratePuzzle(p);
       assert.equal(p.rules, r.rules, `${book.file} ${p.name} rules column`);
       assert.equal(p.tier, r.tier, `${book.file} ${p.name} tier column`);
@@ -822,7 +827,8 @@ test('the whole rule ladder is sound on every published puzzle, and solves most 
   let puzzles = 0, solved = 0, chainSteps = 0, crossSteps = 0;
   for (const book of manifest.books) {
     const all = data(book.file);
-    const spread = Array.from({ length: 12 }, (_, i) => all[Math.floor(i * all.length / 12)]);   // evenly across the book, easiest to hardest
+    const across = depth(12, 5);
+    const spread = Array.from({ length: across }, (_, i) => all[Math.floor(i * all.length / across)]);   // evenly across the book, easiest to hardest
     for (const q of spread) {
       for (const pz of [q]) {
         puzzles++;
@@ -840,7 +846,7 @@ test('the whole rule ladder is sound on every published puzzle, and solves most 
       }
     }
     // and the hard end of each book
-    for (const pz of data(book.file).slice(-6)) {
+    for (const pz of data(book.file).slice(-depth(6, 1))) {
       puzzles++;
       const e = newEdges(pz);
       for (let guard = 0; guard < 500; guard++) {
@@ -864,7 +870,7 @@ test('the whole rule ladder is sound on every published puzzle, and solves most 
 test('chains: all-but-one tiles fail after forced steps; first chain matches the single call', () => {
   let found = 0, deep = 0;
   for (const file of ['L_8x8.csv', 'L_10x10.csv', 'N5_8x8.csv', 'Y5_8x8.csv']) {
-    for (const pz of data(file)) {
+    for (const pz of data(file).filter((_, i) => i % depth(1, 5) === 0)) {
       const sol = getSolution(pz);
       // walk the ladder until only chains apply, then look at the chain hints
       const e = newEdges(pz);
@@ -897,7 +903,7 @@ test('the rules read pre-drawn clues: every step on the clue books agrees with t
   let chains = 0;
   for (const id of ['bonus-clues']) {
     const all = bookPuzzles(id), chainOnes = all.filter(p => p.rules === 'chain').slice(0, 6);
-    for (const pz of [...all.filter((p, i) => i % 5 === 0 && !chainOnes.includes(p)), ...chainOnes]) {          // a sample keeps CI fast (every fifth puzzle, and a few that need a chain)
+    for (const pz of [...all.filter((p, i) => i % depth(5, 25) === 0 && !chainOnes.includes(p)), ...chainOnes]) {   // a sample, and a few that need a chain
       assert.ok(pz.givens.length >= 2, `${id}/${pz.name} has clues`);
       const sol = getSolution(pz);
       const e = newEdges(pz);
