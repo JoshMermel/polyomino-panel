@@ -117,7 +117,7 @@ const boardKey = p => `${p.tile}|${canonicalGrid(p.grid, p.rows, p.cols, p.tile)
 const reserved = new Set();
 for (const g of config.groups) {
   for (const src of g.sources?.map(x => x.source) ?? (g.source ? [g.source] : []))
-    for (const p of parseCsv(readFileSync(new URL(`tools/books/${src}`, root), 'utf8'))) if (!p.givens?.length) reserved.add(boardKey(p));
+    for (const p of parseCsv(readFileSync(new URL(`tools/books/${src}`, root), 'utf8'))) if (!p.givens?.length && !p.bag?.length) reserved.add(boardKey(p));
 }
 for (let i = pool.length - 1; i >= 0; i--) if (reserved.has(boardKey(pool[i]))) pool.splice(i, 1);
 const shapeCount = p => tileSpecs(p.tile).length;
@@ -184,7 +184,7 @@ const sharedTiles = (a, b) => {
   return best / Math.min(x.size, tileSyms(b)[0].size);
 };
 const isSibling = (a, b) => {
-  if (a.tile !== b.tile || a.rows !== b.rows || a.cols !== b.cols || a.givens?.length || b.givens?.length) return false;
+  if (a.tile !== b.tile || a.rows !== b.rows || a.cols !== b.cols || a.givens?.length || b.givens?.length || a.bag?.length || b.bag?.length) return false;
   if (config.minBoardDistance != null) {
     const max = Math.floor(config.minBoardDistance * a.rows * a.cols), x = blockedBase(a);
     if (blockedSyms(b).some(y => { let d = 0; for (let i = 0; i < x.length && d <= max; i++) d += x[i] !== y[i]; return d <= max; })) return true;

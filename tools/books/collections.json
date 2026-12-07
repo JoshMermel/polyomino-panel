@@ -181,6 +181,14 @@
       "title": "Bonus: giants",
       "label": "Giants",
       "blurb": "16×16, best on a big screen."
+    },
+    {
+      "name": "Bonus: exact bag",
+      "idPrefix": "bonus-bag",
+      "source": "bonus_bag.csv",
+      "title": "Bonus: exact bag",
+      "label": "Exact bag",
+      "blurb": "Exact count of each shape."
     }
   ],
   "_secondary": "A group with secondary: true is listed under \"More books\" in the book picker; the first two groups (sparse boards, at most 17% blocked) are the main books."

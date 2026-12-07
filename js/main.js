@@ -261,7 +261,7 @@ async function goTo(setIdx, puzIdx) {
   $('puz-total').textContent = puzzles.length;
   board.render(state.puzzle, state.edges);
   syncColumnWidth();
-  renderTileInfo($('tile-info'), state.puzzle.tile);
+  renderTileInfo($('tile-info'), state.puzzle.tile, state.puzzle.bag);
   renderTier(state.puzzle);
   updateFeedbackLink();
   refresh();
@@ -324,6 +324,13 @@ function renderTier(puzzle) {
     note.className = 'tier-beyond';
     note.textContent = ' · pre-drawn clues';
     note.title = 'This puzzle comes with some marks already placed (drawn like the blocked cells). They are part of the puzzle and cannot be changed.';
+    el.append(note);
+  }
+  if (puzzle.bag?.length) {
+    const note = document.createElement('span');
+    note.className = 'tier-beyond';
+    note.textContent = ' · exact bag';
+    note.title = 'Exact bag: use the exact number of each shape shown above.';
     el.append(note);
   }
   if (beyondHints(puzzle)) {
@@ -617,6 +624,8 @@ function failureText(item) {
       : `an enclosed region whose size can't be made from tiles of ${sizes.join(' and ')} cells`, marker: null };
   }
   if (kinds.size === 1 && kinds.has('parity')) return { text: 'an enclosed region whose black and white squares (as on a chessboard) can\'t be tiled', marker: null };
+  if (kinds.size === 1 && kinds.has('bagOver')) return { text: 'too many copies of a shape for the bag', marker: null };
+  if (kinds.size === 1 && kinds.has('bagStarved')) return { text: 'nowhere left on the board to fit a shape still needed by the bag', marker: null };
   return { text: 'some cell with nowhere to go, or an enclosed region that can\'t be tiled', marker: null };
 }
 
@@ -633,6 +642,18 @@ function firstHintText(h, item) {
   const edge = (item.lines?.length ?? 0) + (item.crosses?.length ?? 0) === 1 ? 'an edge' : 'some edges';   // (edges / eliminate hints)
   switch (h.tier) {
     case 'forced': return { show: cell, text: 'there is only one way to cover the yellow cell.' };
+    case 'bagForced': {
+      const sName = shapeName(tileSpecs(state.puzzle.tile)[item.shape]);
+      return { show: cell, text: `the remaining ${sName} only fits in ${item.rem === 1 ? 'one spot' : `${item.rem} spots`} left, including the yellow cell.` };
+    }
+    case 'bagEdges': {
+      const sName = shapeName(tileSpecs(state.puzzle.tile)[item.shape]);
+      return { show: cell, text: `every remaining spot for the last ${sName} agrees about ${edge}.` };
+    }
+    case 'bagLookahead': {
+      const sName = shapeName(tileSpecs(state.puzzle.tile)[item.shape]);
+      return { show: cell, text: `the last ${sName} only has two spots left, and one of them leads to a dead end.` };
+    }
     case 'lookahead2': return { show: cell, text: 'the yellow cell has just two ways to be covered, and one of them leads to a dead end.' };
     case 'edges': return { show: cell, text: `every way to cover the yellow cell agrees about ${edge} near it.` };
     case 'tryLine': case 'pocket': return { show: { unknown: item.crosses }, text: `something about ${item.crosses.length === 1 ? 'the yellow edge' : 'each yellow edge'} is certain.` };
@@ -663,6 +684,22 @@ function displayHint(h) {
   } else if (h.tier === 'forced') {
     board.showHint({ target: [item.cell], tile: item.cells, lines: item.lines });
     text = 'the yellow cell can only be covered by one tile placement (blue). Draw the dashed lines around it.';
+  } else if (h.tier === 'bagForced') {
+    const sName = shapeName(tileSpecs(puzzle.tile)[item.shape]);
+    board.showHint({ target: [item.cell], tile: item.cells, lines: item.lines });
+    text = `the bag still needs ${item.rem === 1 ? 'one more' : `${item.rem} more`} ${sName}, and there ${item.rem === 1 ? 'is only one spot' : `are only ${item.rem} spots`} left where it can fit (blue). Draw the dashed lines around it.`;
+  } else if (h.tier === 'bagEdges') {
+    const sName = shapeName(tileSpecs(puzzle.tile)[item.shape]);
+    board.showHint({ target: [item.cell], lines: item.lines, crosses: item.crosses });
+    const parts = [];
+    if (item.lines.length) parts.push(`has a boundary along the dashed ${item.lines.length === 1 ? 'line' : 'lines'}, so draw ${item.lines.length === 1 ? 'it' : 'them'}`);
+    if (item.crosses.length) parts.push(`contains both cells beside the ✕, so mark ${item.crosses.length === 1 ? 'it' : 'them'}`);
+    text = `the last ${sName} only has ${item.options} spots left on the board, and every one of them ${parts.join('; and ')}.`;
+  } else if (h.tier === 'bagLookahead') {
+    const sName = shapeName(tileSpecs(puzzle.tile)[item.shape]);
+    const why = failureText(item);
+    board.showHint({ target: [item.cell], lines: item.lines, marker: why.marker });
+    text = `the last ${sName} only has two spots left on the board, and the other one would leave ${why.text}. Draw the dashed outline.`;
   } else if (h.tier === 'edges') {
     board.showHint({ target: [item.cell], lines: item.lines, crosses: item.crosses });
     const parts = [];
@@ -730,6 +767,7 @@ function refresh() {
   hideToast();
   const a = analyze(state.puzzle, state.edges);
   board.update(a, state.showTiles);
+  if (state.puzzle.bag?.length) renderTileInfo($('tile-info'), state.puzzle.tile, state.puzzle.bag, a.shapeCounts);
   if (a.solved) store.set(solvedKey(state.puzzle), '1');
 
   const set = curSet();
@@ -756,6 +794,9 @@ function refresh() {
       b.addEventListener('click', () => step(1));
       st.append(b);
     }
+  } else if (state.puzzle.bag?.length && a.regions.length > 0 && a.validCount === a.regions.length && !a.bagMatch) {
+    st.className = 'status error';
+    st.textContent = 'Wrong tile counts — check the bag above.';
   } else {
     st.className = 'status';
     st.textContent = '';          // nothing until the puzzle is solved (a count of finished tiles was tried and dropped)
@@ -1144,7 +1185,7 @@ function bindControls() {
     document.documentElement.setAttribute('data-theme', dark.checked ? 'dark' : 'light');
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark.checked ? '#1a1a1a' : '#ffffff');
     store.set('pp_dark', dark.checked ? '1' : '0');
-    if (state.puzzle) renderTileInfo($('tile-info'), state.puzzle.tile);       // its tooltip names the colour of the cells to tile
+    if (state.puzzle) renderTileInfo($('tile-info'), state.puzzle.tile, state.puzzle.bag, analyze(state.puzzle, state.edges).shapeCounts);       // its tooltip names the colour of the cells to tile
   });
 
   // Offline play: register / remove the service worker (sw.js) and keep every book cached (js/offline.js).

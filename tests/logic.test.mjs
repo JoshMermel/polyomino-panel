@@ -529,7 +529,7 @@ test('ratePuzzle uses only the deduction rules and classifies correctly', () => 
   // lookahead, chains and puzzles beyond the rules are Hard
   assert.deepEqual(TIERS, ['Beginner', 'Medium', 'Hard', 'Expert']);
   assert.deepEqual(RULES.map(x => [x.id, x.tier]), [
-    ['forced', 'Beginner'], ['lookahead2', 'Medium'], ['edges', 'Medium'], ['tryLine', 'Medium'], ['pocket', 'Medium'], ['lookahead3', 'Hard'], ['edgesWide', 'Hard'], ['eliminate', 'Hard'], ['chain', 'Hard'],
+    ['forced', 'Beginner'], ['bagForced', 'Beginner'], ['lookahead2', 'Medium'], ['bagLookahead', 'Medium'], ['edges', 'Medium'], ['bagEdges', 'Medium'], ['tryLine', 'Medium'], ['pocket', 'Medium'], ['lookahead3', 'Hard'], ['edgesWide', 'Hard'], ['eliminate', 'Hard'], ['chain', 'Hard'],
   ]);
   assert.equal(tierOfRule('unsolved'), 'Expert');
   assert.equal(beyondHints({ rules: 'unsolved' }), true);
@@ -1233,7 +1233,7 @@ test('books: no puzzle is in two books; each book is one size and shape count, r
     if (book.id === 'intro' || book.id.startsWith('bonus') || gridKind) {
       assert.equal(book.group, gridKind ? { hexes: 'Hexes', triangles: 'Triangles' }[gridKind] : {
         intro: 'Intro', 'bonus-voids': 'Bonus: symmetric voids', 'bonus-clues': 'Bonus: clues',
-        'bonus-giants': 'Bonus: giants', 'bonus-shapes': 'Bonus: cutouts',
+        'bonus-giants': 'Bonus: giants', 'bonus-shapes': 'Bonus: cutouts', 'bonus-bag': 'Bonus: exact bag',
       }[book.id]);
       assert.ok(ps.length >= 20, `${book.id}: a reasonable size`);
       const sizeKey = book.id.split('-')[1];                  // s, m or l (Hexes and Triangles)
@@ -1241,6 +1241,7 @@ test('books: no puzzle is in two books; each book is one size and shape count, r
         const sols = solveWithGivens(p, 2);
         assert.ok(sols.length === 1 && sols[0] === p.solution, `${book.id}/${p.name} is not uniquely solvable`);
         if (book.id === 'bonus-clues') assert.ok(p.givens?.length >= 1, `${book.id}/${p.name} has no given edges`);
+        else if (book.id === 'bonus-bag') assert.ok(p.bag?.length >= 2, `${book.id}/${p.name} has no exact bag`);
         else if (book.id === 'intro') assert.equal(p.tier, 'Beginner');
         else if (book.id === 'bonus-shapes') assert.ok(p.rows >= 5 && p.cols >= 5 && p.rows <= 12 && p.cols <= 12, `${p.name}: a board of a sensible size`);
         else if (gridKind === 'hexes') {
@@ -1395,7 +1396,7 @@ test('books: no puzzle is in two books; each book is one size and shape count, r
     for (const p of data(book.file)) assert.equal(p.tier === 'Expert', p.rules === 'unsolved', `${book.id}/${p.name}: Expert iff unsolved`);
   }
   // the book picker lists exactly the groups the manifest names, in order, and no book is left out
-  assert.deepEqual(manifest.groups.map(g => g.name), ['Intro', 'Polyomino', 'Polyomino pair', 'Polyomino triple', 'Hexes', 'Triangles', 'Bonus: symmetric voids', 'Bonus: clues', 'Bonus: cutouts', 'Bonus: giants']);
+  assert.deepEqual(manifest.groups.map(g => g.name), ['Intro', 'Polyomino', 'Polyomino pair', 'Polyomino triple', 'Hexes', 'Triangles', 'Bonus: symmetric voids', 'Bonus: clues', 'Bonus: cutouts', 'Bonus: giants', 'Bonus: exact bag']);
   assert.ok(manifest.books.every(b => manifest.groups.some(g => g.name === b.group)));
   assert.ok(!manifest.groups.some(g => g.secondary), 'no group is tucked under "More books"');
 });

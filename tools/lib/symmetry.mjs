@@ -68,7 +68,8 @@ export function groupMaps(sym, n) {
 // (Hex and triangle puzzles with given edges don't exist; they would be compared as they stand.)
 export function puzzleKey(p) {
   const { rows, cols, grid, tile, outside = '' } = p;
-  if (!p.givens?.length) return `${tile}|${canonicalGrid(grid, rows, cols, tile, outside)}`;
+  const bag = p.bag?.length ? `|bag:${p.bag.join('+')}` : '';
+  if (!p.givens?.length) return `${tile}${bag}|${canonicalGrid(grid, rows, cols, tile, outside)}`;
   const variants = [];
   const turns = /^(hex|tri):/.test(tile) ? 1 : 8;
   for (let t = 0; t < turns; t++) {

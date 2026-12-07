@@ -67,7 +67,8 @@ export function captionMm(puzzle, answer = false) {
   const tier = answer ? '' : TIER_INFO[puzzle.tier]?.name;
   const chars = 1 + 3 + (tier ? 3 + tier.length : 0);                   // '#', up to three digits, ' · ' and the tier
   const shapes = tileSpecs(puzzle.tile).map(sp => swatchSize(sp)[0]);
-  return chars * CAPTION.charMm + shapes.reduce((a, w) => a + w + CAPTION.gapMm, 0);
+  const bagExtra = !answer && puzzle.bag?.length ? puzzle.bag.reduce((a, n) => a + (1 + String(n).length) * CAPTION.charMm, 0) : 0;
+  return chars * CAPTION.charMm + bagExtra + shapes.reduce((a, w) => a + w + CAPTION.gapMm, 0);
 }
 
 export function layoutFor(puzzles, cellMm, taper = false, answer = false) {
@@ -252,7 +253,15 @@ export function buildPrintRoot({ book, puzzles, ids, size = 'comfortable', inclu
         // books mix shapes, so each puzzle says which tile shapes it uses
         const cap = div('print-caption', fig);
         cap.append(document.createTextNode(`#${id}${!withSolution && tier ? ` · ${tier}` : ''}`));
-        for (const sp of tileSpecs(p.tile)) cap.append(swatchSvg(sp));
+        tileSpecs(p.tile).forEach((sp, idx) => {
+          cap.append(swatchSvg(sp));
+          if (!withSolution && p.bag?.length) {
+            const cnt = document.createElement('span');
+            cnt.className = 'print-bag-count';
+            cnt.textContent = `×${p.bag[idx]}`;
+            cap.append(cnt);
+          }
+        });
         const board = boardSvg(p, withSolution ? solutionOf(p) : null);
         const [bw] = boardUnits(p);
         board.style.width = `${bw * layout.cellMm}mm`;       // the same cell size for every board (they differ when the selection mixes sizes)

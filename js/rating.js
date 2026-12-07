@@ -26,7 +26,8 @@
 // stored solution. A puzzle's `rules` value is the hardest rule it needed
 // ('unsolved' if the rules got stuck), and its `tier` is that rule's tier.
 import {
-  forcedTile, allForcedTiles, edgeDeduction, allEdgeDeductions, crossDeduction, allCrossDeductions, pocketDeduction, allPocketDeductions, lookaheadTile, allLookaheadTiles,
+  forcedTile, allForcedTiles, bagForcedTile, allBagForcedTiles, bagEdgeDeduction, allBagEdgeDeductions, bagLookaheadTile, allBagLookaheadTiles,
+  edgeDeduction, allEdgeDeductions, crossDeduction, allCrossDeductions, pocketDeduction, allPocketDeductions, lookaheadTile, allLookaheadTiles,
   chainTile, allChainTiles, eliminateTile, allEliminateTiles, newEdges, setEdge, cloneEdges, analyze, searchTilings, maxTileSize,
   EDGE_LINE, EDGE_CROSS, LOOKAHEAD_2, LOOKAHEAD_3, EDGES_NARROW, EDGES_WIDE,
 } from './logic.js';
@@ -63,12 +64,21 @@ export const RULES = [
   { id: 'forced', tier: 'Beginner', weight: 1, hintKind: 'forced',
     find: forcedTile, findAll: allForcedTiles,
     label: 'only one tile fits a cell' },
+  { id: 'bagForced', tier: 'Beginner', weight: 2, hintKind: 'bagForced',
+    find: bagForcedTile, findAll: allBagForcedTiles,
+    label: 'a remaining shape only fits in as many spots as copies left' },
   { id: 'lookahead2', tier: 'Medium', weight: 6, hintKind: 'lookahead2',
     find: (p, e) => lookaheadTile(p, e, LOOKAHEAD_2), findAll: (p, e) => allLookaheadTiles(p, e, LOOKAHEAD_2),
     label: 'two possible tiles, one fails' },
+  { id: 'bagLookahead', tier: 'Medium', weight: 7, hintKind: 'bagLookahead',
+    find: bagLookaheadTile, findAll: allBagLookaheadTiles,
+    label: 'two spots left for the last copy of a shape, one fails' },
   { id: 'edges', tier: 'Medium', weight: 3, hintKind: 'edges',
     find: (p, e) => edgeDeduction(p, e, EDGES_NARROW), findAll: (p, e) => allEdgeDeductions(p, e, EDGES_NARROW),
     label: 'an edge that every one of two or three possible tiles agrees on' },
+  { id: 'bagEdges', tier: 'Medium', weight: 4, hintKind: 'bagEdges',
+    find: bagEdgeDeduction, findAll: allBagEdgeDeductions,
+    label: 'an edge every remaining spot for the last copy of a shape agrees on' },
   { id: 'tryLine', tier: 'Medium', weight: 4, hintKind: 'tryLine',
     find: crossDeduction, findAll: allCrossDeductions,
     label: 'a line on an edge would leave a cell with no tile' },

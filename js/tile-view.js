@@ -33,12 +33,32 @@ export function tileShapeSvg(spec, shapeIndex = 0) {
 }
 
 // Fill `container` with the shape picture(s) and the name(s), e.g. "L tetromino", or
-// "L tetromino + T tetromino" when several shapes are allowed. The tooltip has the details.
-export function renderTileInfo(container, spec) {
+// "L tetromino + T tetromino" when several shapes are allowed. When `bag` is given (an Exact Bag
+// puzzle), each swatch shows how many copies remain to place (updating live from `counts`).
+export function renderTileInfo(container, spec, bag = null, counts = null) {
   container.textContent = '';
   const specs = tileSpecs(spec);
   const pictures = document.createElement('span');
   pictures.className = 'tile-swatches';
+  if (bag?.length) {
+    const summary = [];
+    specs.forEach((sp, i) => {
+      const need = bag[i], used = counts?.[i] ?? 0, left = need - used;
+      const item = document.createElement('span');
+      item.className = 'tile-bag-item' + (left === 0 ? ' bag-done' : left < 0 ? ' bag-over' : '');
+      const label = document.createElement('span');
+      label.className = 'tile-bag-count';
+      label.textContent = left > 0 ? `${left} left` : left === 0 ? '✓' : `${-left} over`;
+      const sName = shapeName(sp);
+      item.title = `${sName}: ${used} of ${need} placed (${left > 0 ? `${left} left` : left === 0 ? 'done' : `${-left} too many`})`;
+      item.append(tileShapeSvg(sp, i), label);
+      pictures.append(item);
+      summary.push(`${need}× ${sName}`);
+    });
+    container.append(pictures);
+    container.title = `Exact bag: cut the ${openCells()} cells into these exact tile counts (${summary.join(', ')}). Rotations and reflections are allowed.`;
+    return;
+  }
   specs.forEach((sp, i) => pictures.append(tileShapeSvg(sp, i)));
   const name = document.createElement('span');
   name.className = 'tile-info-name';

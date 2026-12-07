@@ -40,6 +40,10 @@
     {
       "name": "Bonus: giants",
       "blurb": "16×16, best on a big screen."
+    },
+    {
+      "name": "Bonus: exact bag",
+      "blurb": "Exact count of each shape."
     }
   ],
   "books": [
@@ -237,6 +241,15 @@
       "blurb": "16×16, best on a big screen.",
       "file": "bonus-giants.csv",
       "count": 398
+    },
+    {
+      "id": "bonus-bag",
+      "group": "Bonus: exact bag",
+      "title": "Bonus: exact bag",
+      "label": "Exact bag",
+      "blurb": "Exact count of each shape.",
+      "file": "bonus-bag.csv",
+      "count": 300
     }
   ]
 }
