@@ -71,7 +71,7 @@ export function puzzleKey(p) {
   const bag = p.bag?.length ? `|bag:${p.bag.join('+')}` : '';
   if (!p.givens?.length) return `${tile}${bag}|${canonicalGrid(grid, rows, cols, tile, outside, wrap)}`;
   const variants = [];
-  const turns = /^(hex|tri):/.test(tile) ? 1 : 8;
+  const turns = /^(hex|tri|cairo):/.test(tile) ? 1 : 8;
   for (let t = 0; t < turns; t++) {
     const swap = t >= 4;
     if (swap && rows !== cols) continue;

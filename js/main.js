@@ -5,7 +5,7 @@ import {
   parseCsv, newEdges, getEdge, setEdge, analyze, playableEdges, isGivenEdge,
   getSolution, checkMarks, crossHints, edgeCells, cellDist, puzzleHash, tileErasure,
   cellsFormTile, givensRuleOutTile, tileOutline, tileInterior, tileSizes, tileSpecs, minTileSize, shapeName, shapeIndexOf, shapeOrder, topologyOf, } from './logic.js';
-import { SQUARE, HEX, TRI } from './topology.js';
+import { SQUARE, HEX, TRI, CAIRO } from './topology.js';
 import { Board } from './board.js';
 import { renderTileInfo, tileShapeSvg } from './tile-view.js';
 import { RULES, TIERS, TIER_INFO, beyondHints, rankPeeks } from './rating.js';
@@ -842,7 +842,7 @@ function refresh() {
 // who likes some shapes can play just those puzzles. Several can be on at once (a puzzle shows if it
 // uses any of them); none on means every puzzle.
 let closeBrowse = () => {};   // set in bindControls
-const ALL_SHAPES = [...shapeOrder(SQUARE), ...shapeOrder(HEX), ...shapeOrder(TRI)];
+const ALL_SHAPES = [...shapeOrder(SQUARE), ...shapeOrder(HEX), ...shapeOrder(TRI), ...shapeOrder(CAIRO)];
 const shapeRank = spec => { const i = ALL_SHAPES.indexOf(spec); return i < 0 ? 999 : i; };
 const bookShapes = puzzles => [...new Set(puzzles.flatMap(p => tileSpecs(p.tile)))].sort((a, b) => shapeRank(a) - shapeRank(b) || (a < b ? -1 : 1));
 const matchesShapes = (p, shapes) => !shapes.size || tileSpecs(p.tile).some(s => shapes.has(s));

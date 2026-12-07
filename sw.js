@@ -8,7 +8,7 @@
 //    Bump SHELL_CACHE only to force a hard reset (e.g. when the list of files changes).
 //  - Puzzle data (data/manifest.json, data/*.csv): independent files, so plain per-file
 //    stale-while-revalidate: serve the cached copy, refresh it in the background.
-const SHELL_CACHE = 'pp-shell-v2';
+const SHELL_CACHE = 'pp-shell-v3';
 const DATA_CACHE = 'pp-data-v1';
 
 const APP_SHELL = [
@@ -20,6 +20,7 @@ const APP_SHELL = [
   './js/topology.js',
   './js/hex_shapes.js',
   './js/tri_shapes.js',
+  './js/cairo_shapes.js',
   './js/rating.js',
   './js/board.js',
   './js/tile-view.js',

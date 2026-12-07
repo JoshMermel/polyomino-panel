@@ -1,6 +1,6 @@
 // Grid topologies: everything that depends on WHAT KIND of cells a board is made of, so that the rest of the
-// code (logic.js, the generator, the renderers) is written once for any of them. Three exist: the square grid
-// (the original game), the hex grid and the triangle grid.
+// code (logic.js, the generator, the renderers) is written once for any of them. Four exist: the square grid
+// (the original game), the hex grid, the triangle grid and the Cairo pentagonal grid.
 //
 // Common to all topologies: a board is `rows` x `cols` cells, cell (r, c) is index r*cols + c, and a puzzle's
 // `grid` string says which cells are open ('.') or blocked ('#'). A topology says
@@ -17,7 +17,7 @@
 //     the colours of a two-colourable grid);
 //   - the named tile shapes it has (`shapes`, `labels`, `order`).
 // A puzzle's topology is read from its `tile` string: "hex:..." is a hex puzzle, "tri:..." a triangle one,
-// anything else is square.
+// "cairo:..." a Cairo pentagonal one, anything else is square.
 // (Every shape spec is global, so the prefix keeps the caches in logic.js apart; each spec in a "+" list
 // carries it.)
 
@@ -203,20 +203,163 @@ export const TRI = {
   tapSlop: 0.2,
 };
 
+// --- Cairo pentagons (equilateral Cairo tiling, p4g) --------------------------------------------------
+// Built on a checkerboard of unit squares (R, C) scaled by CS so each pentagon has area ~1: each EVEN square
+// ((R + C) even) splits along a horizontal waist into N (k=0) and S (k=1) pentagons; each ODD square splits
+// along a vertical waist into W (k=0) and E (k=1) pentagons. Grid coordinates map square (R, C) + half k to
+// (r, c) = (R, 2*C + k), so R = r, C = c >> 1, k = c & 1, and cell type = (((R + C) & 1) << 1) | k:
+// 0 = N, 1 = S, 2 = W, 3 = E. Waist inset A = (4 - sqrt(7))/6 makes all 5 sides exact equal length CS*(1 - 2A)
+// with exact 90-degree angles at the two 4-valent square corners.
+
+const CS = 1.4;
+const CA = (4 - Math.sqrt(7)) / 6;
+const C_OFF = (1 - CA) / 5;                         // centroid inset along each pentagon's symmetry axis
+const cairoType = (r, c) => ((((r + (c >> 1)) & 1) << 1) | (c & 1));
+
+const CAIRO_DIRS = Object.freeze([
+  Object.freeze([                                   // 0: N (even square, k=0)
+    { dr: -1, dc: 1, kind: 'n1', kr: 0, kc: 0, side: 0 },
+    { dr: 0, dc: 2, kind: 'w2', kr: 0, kc: 2, side: 1 },
+    { dr: 0, dc: 1, kind: 'w1', kr: 0, kc: 1, side: 2 },
+    { dr: 0, dc: -1, kind: 'w1', kr: 0, kc: 0, side: 3 },
+    { dr: -1, dc: 0, kind: 'n0', kr: 0, kc: 0, side: 4 },
+  ]),
+  Object.freeze([                                   // 1: S (even square, k=1)
+    { dr: 0, dc: -1, kind: 'w1', kr: 0, kc: 0, side: 0 },
+    { dr: 0, dc: 1, kind: 'w1', kr: 0, kc: 1, side: 1 },
+    { dr: 1, dc: 0, kind: 'n0', kr: 1, kc: 0, side: 2 },
+    { dr: 1, dc: -1, kind: 'n1', kr: 1, kc: -1, side: 3 },
+    { dr: 0, dc: -2, kind: 'w2', kr: 0, kc: 0, side: 4 },
+  ]),
+  Object.freeze([                                   // 2: W (odd square, k=0)
+    { dr: -1, dc: 1, kind: 'n1', kr: 0, kc: 0, side: 0 },
+    { dr: 0, dc: 1, kind: 'w1', kr: 0, kc: 1, side: 1 },
+    { dr: 1, dc: 0, kind: 'n0', kr: 1, kc: 0, side: 2 },
+    { dr: 0, dc: -1, kind: 'w1', kr: 0, kc: 0, side: 3 },
+    { dr: 0, dc: -2, kind: 'w2', kr: 0, kc: 0, side: 4 },
+  ]),
+  Object.freeze([                                   // 3: E (odd square, k=1)
+    { dr: -1, dc: 0, kind: 'n0', kr: 0, kc: 0, side: 0 },
+    { dr: 0, dc: 1, kind: 'w1', kr: 0, kc: 1, side: 1 },
+    { dr: 0, dc: 2, kind: 'w2', kr: 0, kc: 2, side: 2 },
+    { dr: 1, dc: -1, kind: 'n1', kr: 1, kc: -1, side: 3 },
+    { dr: 0, dc: -1, kind: 'w1', kr: 0, kc: 0, side: 4 },
+  ]),
+]);
+
+const CAIRO_KIND_SIDE = {
+  w1: [3, 0, 3, 4],
+  w2: [-1, 4, 4, -1],
+  n0: [4, -1, -1, 0],
+  n1: [0, -1, 0, -1],
+};
+
+function cairoPolygon(r, c) {
+  const R = r, C = c >> 1, t = cairoType(r, c);
+  let pts;
+  if (t === 0) pts = [[C + 0.5, R - CA], [C + 1, R], [C + 1 - CA, R + 0.5], [C + CA, R + 0.5], [C, R]];
+  else if (t === 1) pts = [[C + CA, R + 0.5], [C + 1 - CA, R + 0.5], [C + 1, R + 1], [C + 0.5, R + 1 + CA], [C, R + 1]];
+  else if (t === 2) pts = [[C, R], [C + 0.5, R + CA], [C + 0.5, R + 1 - CA], [C, R + 1], [C - CA, R + 0.5]];
+  else pts = [[C + 0.5, R + CA], [C + 1, R], [C + 1 + CA, R + 0.5], [C + 1, R + 1], [C + 0.5, R + 1 - CA]];
+  return pts.map(([x, y]) => [x * CS, y * CS]);
+}
+
+function cairoCenter(r, c) {
+  const R = r, C = c >> 1, t = cairoType(r, c);
+  if (t === 0) return [(C + 0.5) * CS, (R + C_OFF) * CS];
+  if (t === 1) return [(C + 0.5) * CS, (R + 1 - C_OFF) * CS];
+  if (t === 2) return [(C + C_OFF) * CS, (R + 0.5) * CS];
+  return [(C + 1 - C_OFF) * CS, (R + 0.5) * CS];
+}
+
+// Point-in-convex-CW-polygon test (SVG y-down: cross product (b-a) x (p-a) >= 0 for every edge).
+function inConvexCw(poly, x, y) {
+  for (let i = 0; i < poly.length; i++) {
+    const [x1, y1] = poly[i], [x2, y2] = poly[(i + 1) % poly.length];
+    if ((x2 - x1) * (y - y1) - (y2 - y1) * (x - x1) < -1e-12) return false;
+  }
+  return true;
+}
+
+function cairoCellAt(x, y) {
+  const R0 = Math.floor(y / CS), C0 = Math.floor(x / CS);
+  const candidates = [[R0, C0], [R0 - 1, C0], [R0 + 1, C0], [R0, C0 - 1], [R0, C0 + 1]];
+  for (const [R, C] of candidates) {
+    for (let k = 0; k < 2; k++) {
+      const r = R, c = 2 * C + k;
+      if (inConvexCw(cairoPolygon(r, c), x, y)) return [r, c];
+    }
+  }
+  return [R0, 2 * C0];
+}
+
+// 90-degree CW rotation about (0, 0): square (R, C) -> (C, -1 - R); N(0)->E(3)->S(1)->W(2)->N(0).
+const CAIRO_ROT_K = [1, 0, 0, 1];
+const cairoRotate = ([r, c]) => {
+  const R = r, C = c >> 1, t = cairoType(r, c);
+  return [C, 2 * (-1 - R) + CAIRO_ROT_K[t]];
+};
+
+// Mirror across x = 0.5*CS: square (R, C) -> (R, -C); preserves N/S on even squares, swaps W/E on odd squares.
+const cairoReflect = ([r, c]) => {
+  const R = r, C = c >> 1, k = c & 1;
+  return [R, 2 * (-C) + (((R + C) & 1) ? k ^ 1 : k)];
+};
+
+export const CAIRO = {
+  name: 'cairo',
+  prefix: 'cairo:',
+  kinds: ['w1', 'w2', 'n0', 'n1'],
+  kindOffset: { w1: [0, -1], w2: [0, -2], n0: [-1, 0], n1: [-1, 1] },
+  kindSide: null,                                   // (depends on cell type: use kindSideAt)
+  kindSideAt: (kind, r, c) => CAIRO_KIND_SIDE[kind][cairoType(r, c)],
+  dirs: null,
+  dirsAt: (r, c) => CAIRO_DIRS[cairoType(r, c)],
+  edgeLength: (rows, cols) => rows * cols,
+  edgeIndex: (cols, kind, r, c) => r * cols + c,
+  hasEdge: (kind, r, c) => CAIRO_KIND_SIDE[kind][cairoType(r, c)] >= 0,
+  rotations: 4,
+  rotate: cairoRotate,
+  reflect: cairoReflect,
+  okShift: (dr, dc) => (dc & 1) === 0 && ((dr + (dc >> 1)) & 1) === 0,
+  originShift: (minR, minC) => {
+    const sr = minR;
+    let sc = minC & ~1;
+    if (((sr + (sc >> 1)) & 1) !== 0) sc -= 2;
+    return [sr, sc];
+  },
+  // Every single Cairo step changes |dr| by at most 1 and |dc| by at most 2.
+  dist: (dr, dc) => Math.max(Math.abs(dr), Math.ceil(Math.abs(dc) / 2)),
+  twoColor: false,                                  // Cairo graph has odd cycles (5-cycles around every 3-valent vertex)
+  flipsColor: false,
+  colorOf: (r, c) => cairoType(r, c),
+  polygon: cairoPolygon,
+  center: cairoCenter,
+  bounds: (rows, cols) => [Math.ceil(cols / 2) * CS + CA * CS, rows * CS + 2 * CA * CS],
+  cellAt: cairoCellAt,
+  hit: { half: 0.14, inset: 0.11 },
+  tapSlop: 0.2,
+};
+
 // --- Registry --------------------------------------------------------------------------------------
 
-export const TOPOLOGIES = { square: SQUARE, hex: HEX, tri: TRI };
+export const TOPOLOGIES = { square: SQUARE, hex: HEX, tri: TRI, cairo: CAIRO };
 
-// "hex:h4a" -> HEX; "tri:i4a" -> TRI; "L" or "XX/X." -> SQUARE. Fast: it runs in hot loops.
+// "hex:h4a" -> HEX; "tri:i4a" -> TRI; "cairo:c4a" -> CAIRO; "L" or "XX/X." -> SQUARE. Fast: it runs in hot loops.
 export function topologyOfTile(tile) {
   const first = tile.charCodeAt(0);
-  if (first === 104 && tile.startsWith('hex:')) return HEX;       // 104 = 'h'
-  if (first === 116 && tile.startsWith('tri:')) return TRI;       // 116 = 't'
+  if (first === 104 && tile.startsWith('hex:')) return HEX;         // 104 = 'h'
+  if (first === 116 && tile.startsWith('tri:')) return TRI;         // 116 = 't'
+  if (first === 99 && tile.startsWith('cairo:')) return CAIRO;      // 99 = 'c'
   return SQUARE;
 }
 
 // A spec without its topology prefix.
-export const specBody = spec => (spec.startsWith('hex:') || spec.startsWith('tri:') ? spec.slice(4) : spec);
+export const specBody = spec => (
+  spec.startsWith('hex:') || spec.startsWith('tri:') ? spec.slice(4)
+  : spec.startsWith('cairo:') ? spec.slice(6)
+  : spec
+);
 
 // --- Derived helpers (work for every topology) ---------------------------------------------------------
 
@@ -239,7 +382,7 @@ export function edgeCellsOf(topo, cols, kind, r, c) {
 // An edge's two end points, in cell units.
 export function edgeEnds(topo, kind, r, c) {
   const poly = topo.polygon(r, c);
-  const side = topo.kindSide[kind];
+  const side = topo.kindSideAt ? topo.kindSideAt(kind, r, c) : topo.kindSide[kind];
   const [x1, y1] = poly[side], [x2, y2] = poly[(side + 1) % poly.length];
   return { x1, y1, x2, y2 };
 }

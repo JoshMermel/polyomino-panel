@@ -213,6 +213,14 @@
       "title": "Bonus: Klein bottle",
       "label": "Klein bottle",
       "blurb": "Top-bottom wrap; left-right flip."
+    },
+    {
+      "name": "Bonus: Cairo",
+      "idPrefix": "bonus-cairo",
+      "source": "bonus_cairo.csv",
+      "title": "Bonus: Cairo",
+      "label": "Cairo",
+      "blurb": "Pentagonal Cairo tiling."
     }
   ],
   "_secondary": "A group with secondary: true is listed under \"More books\" in the book picker; the first two groups (sparse boards, at most 17% blocked) are the main books."

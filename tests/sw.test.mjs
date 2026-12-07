@@ -78,7 +78,7 @@ function loadWorker() {
   return { caches, dispatch, get };
 }
 
-const SHELL = ['', 'index.html', 'style.css', 'js/main.js', 'js/logic.js', 'js/topology.js', 'js/hex_shapes.js', 'js/tri_shapes.js', 'js/rating.js', 'js/board.js', 'js/tile-view.js', 'js/print.js', 'js/offline.js'];
+const SHELL = ['', 'index.html', 'style.css', 'js/main.js', 'js/logic.js', 'js/topology.js', 'js/hex_shapes.js', 'js/tri_shapes.js', 'js/cairo_shapes.js', 'js/rating.js', 'js/board.js', 'js/tile-view.js', 'js/print.js', 'js/offline.js'];
 function resetNetwork(version = 'v1') {
   network.online = true; network.failing.clear(); network.files.clear();
   for (const f of SHELL) network.files.set(BASE + f, `${f || 'index.html'} ${version}`);
@@ -92,7 +92,7 @@ test('sw: install precaches the whole app shell', async () => {
   resetNetwork();
   const sw = loadWorker();
   await sw.dispatch('install');
-  const keys = (await (await sw.caches.open('pp-shell-v2')).keys()).map(r => r.url);
+  const keys = (await (await sw.caches.open('pp-shell-v3')).keys()).map(r => r.url);
   for (const f of SHELL.filter(Boolean)) assert.ok(keys.includes(BASE + f), `${f} cached`);
 });
 
@@ -133,7 +133,7 @@ test('sw: an install that cannot get every file fails, leaving nothing half cach
   network.failing.add(BASE + 'js/board.js');
   const sw = loadWorker();
   await assert.rejects(sw.dispatch('install'), /Bad response \(404\)/);
-  assert.equal((await (await sw.caches.open('pp-shell-v2')).keys()).length, 0);
+  assert.equal((await (await sw.caches.open('pp-shell-v3')).keys()).length, 0);
 });
 
 test('sw: asked by the page, the worker refills a cache that was removed under it, and says whether it could', async () => {
@@ -141,12 +141,12 @@ test('sw: asked by the page, the worker refills a cache that was removed under i
   const sw = loadWorker();
   await sw.dispatch('install');
   const ask = async () => { const replies = []; await sw.dispatch('message', { data: 'ensure-shell', ports: [{ postMessage: ok => replies.push(ok) }] }); return replies; };
-  await sw.caches.delete('pp-shell-v2');
+  await sw.caches.delete('pp-shell-v3');
   network.online = false;
   assert.deepEqual(await ask(), [false]);
   network.online = true;
   assert.deepEqual(await ask(), [true]);
-  assert.equal((await (await sw.caches.open('pp-shell-v2')).keys()).length, SHELL.length);
+  assert.equal((await (await sw.caches.open('pp-shell-v3')).keys()).length, SHELL.length);
   network.online = false;
   assert.deepEqual(await ask(), [true]);                        // all there: nothing to fetch
 });
@@ -180,7 +180,7 @@ test('sw: activate drops old shell caches but keeps puzzle books; foreign and no
   await sw.dispatch('activate');
   const names = await sw.caches.keys();
   assert.ok(!names.includes('pp-shell-v0'));
-  assert.ok(names.includes('pp-data-v1') && names.includes('pp-shell-v2') && names.includes('some-other-app'));
+  assert.ok(names.includes('pp-data-v1') && names.includes('pp-shell-v3') && names.includes('some-other-app'));
   const post = await sw.dispatch('fetch', { request: { url: BASE + 'x', method: 'POST', mode: 'cors' } });
   assert.equal(post.handled, false);
   const foreign = await sw.dispatch('fetch', { request: { url: 'https://example.com/data/x.csv', method: 'GET', mode: 'cors' } });
@@ -192,13 +192,13 @@ test('sw: stray same-origin requests pass through without being cached', async (
   network.files.set(BASE + 'favicon.ico', 'icon');
   const sw = loadWorker();
   await sw.dispatch('install');
-  const before = (await (await sw.caches.open('pp-shell-v2')).keys()).length;
+  const before = (await (await sw.caches.open('pp-shell-v3')).keys()).length;
   const icon = await sw.get('favicon.ico');
   assert.equal(await body(icon.response), 'icon');
   const withQuery = await sw.get('js/main.js?v=99');           // a known file with a query string: served from cache
   assert.equal(await body(withQuery.response), 'js/main.js v1');
   await new Promise(r => setTimeout(r, 10));                    // let any background cache.put land
-  assert.equal((await (await sw.caches.open('pp-shell-v2')).keys()).length, before);
+  assert.equal((await (await sw.caches.open('pp-shell-v3')).keys()).length, before);
 });
 
 test('sw: only this app\'s shell cache is read, and a missing shell file is fetched but not cached on its own', async () => {
@@ -211,7 +211,7 @@ test('sw: only this app\'s shell cache is read, and a missing shell file is fetc
   await (await sw.caches.open('pp-shell-v1')).put(BASE + 'js/board.js', new Response('js/board.js v0'));
   assert.equal(await body((await sw.get('favicon.ico')).response), 'icon');
   // a shell file missing from the cache comes from the network; only a whole-shell refresh writes it back
-  const shell = await sw.caches.open('pp-shell-v2');
+  const shell = await sw.caches.open('pp-shell-v3');
   await shell.delete(BASE + 'js/board.js');
   resetNetwork('v2');
   assert.equal(await body((await sw.get('js/board.js')).response), 'js/board.js v2');

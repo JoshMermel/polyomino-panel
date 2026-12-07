@@ -64,6 +64,15 @@ for (const n of [3, 4, 5, 6]) {
 }
 // trirectRxW: a rectangle R rows of triangles high and W half sides wide, with zigzag left and right sides (and flat top and bottom)
 for (const [r, w] of [[4, 7], [5, 9], [6, 11], [7, 13], [8, 15], [10, 17]]) SHAPES[`trirect${r}x${w}`] = triRegion(r, (u, j) => j >= 0 && j <= r && u >= 0 && u <= w);
+// Cairo pentagonal boards (see js/topology.js): each unit square (R, C) holds 2 pentagons at (r = R, c = 2*C + {0, 1}).
+for (const [r, c] of [[3, 3], [4, 4], [4, 5], [5, 5], [5, 6], [6, 6]]) {
+  SHAPES[`cairorect${r}x${c}`] = () => ({ rows: r, cols: 2 * c, keep: () => true });
+}
+// Shaped Cairo cutouts (by unit square (R, C)): octagon (corners removed), diamond, and plus/cross.
+SHAPES.cairooct5 = () => ({ rows: 5, cols: 10, keep: (r, c) => { const C = c >> 1; return Math.abs(r - 2) + Math.abs(C - 2) <= 3; } });
+SHAPES.cairooct6 = () => ({ rows: 6, cols: 12, keep: (r, c) => { const C = c >> 1; return (r > 0 && r < 5) || (C > 0 && C < 5); } });
+SHAPES.cairocross6 = () => ({ rows: 6, cols: 12, keep: (r, c) => { const C = c >> 1; return (r >= 2 && r < 4) || (C >= 2 && C < 4); } });
+SHAPES.cairodiamond6 = () => ({ rows: 6, cols: 12, keep: (r, c) => { const C = c >> 1; return Math.abs(r - 2.5) + Math.abs(C - 2.5) <= 3; } });
 // -> { rows, cols, fixed: [bool per cell], outside: string ('x' = outside, '.' = in the shape) or '' for a rectangle }
 export function boardShape(name) {
   const m = /^rect(\d+)x(\d+)$/.exec(name);

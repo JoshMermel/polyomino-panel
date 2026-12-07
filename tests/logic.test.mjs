@@ -1235,6 +1235,7 @@ test('books: no puzzle is in two books; each book is one size and shape count, r
         intro: 'Intro', 'bonus-voids': 'Bonus: symmetric voids', 'bonus-clues': 'Bonus: clues',
         'bonus-giants': 'Bonus: giants', 'bonus-shapes': 'Bonus: cutouts', 'bonus-bag': 'Bonus: exact bag',
         'bonus-torus': 'Bonus: torus', 'bonus-mobius': 'Bonus: Möbius', 'bonus-klein': 'Bonus: Klein bottle',
+        'bonus-cairo': 'Bonus: Cairo',
       }[book.id]);
       assert.ok(ps.length >= 20, `${book.id}: a reasonable size`);
       const sizeKey = book.id.split('-')[1];                  // s, m or l (Hexes and Triangles)
@@ -1246,6 +1247,7 @@ test('books: no puzzle is in two books; each book is one size and shape count, r
         else if (book.id === 'bonus-torus') assert.equal(p.wrap, 'torus', `${book.id}/${p.name} is not a torus`);
         else if (book.id === 'bonus-mobius') assert.equal(p.wrap, 'mobius', `${book.id}/${p.name} is not a mobius strip`);
         else if (book.id === 'bonus-klein') assert.equal(p.wrap, 'klein', `${book.id}/${p.name} is not a klein bottle`);
+        else if (book.id === 'bonus-cairo') assert.ok(p.tile.startsWith('cairo:'), `${book.id}/${p.name} is not a Cairo puzzle`);
         else if (book.id === 'intro') assert.equal(p.tier, 'Beginner');
         else if (book.id === 'bonus-shapes') assert.ok(p.rows >= 5 && p.cols >= 5 && p.rows <= 12 && p.cols <= 12, `${p.name}: a board of a sensible size`);
         else if (gridKind === 'hexes') {
@@ -1400,7 +1402,7 @@ test('books: no puzzle is in two books; each book is one size and shape count, r
     for (const p of data(book.file)) assert.equal(p.tier === 'Expert', p.rules === 'unsolved', `${book.id}/${p.name}: Expert iff unsolved`);
   }
   // the book picker lists exactly the groups the manifest names, in order, and no book is left out
-  assert.deepEqual(manifest.groups.map(g => g.name), ['Intro', 'Polyomino', 'Polyomino pair', 'Polyomino triple', 'Hexes', 'Triangles', 'Bonus: symmetric voids', 'Bonus: clues', 'Bonus: cutouts', 'Bonus: giants', 'Bonus: exact bag', 'Bonus: torus', 'Bonus: Möbius', 'Bonus: Klein bottle']);
+  assert.deepEqual(manifest.groups.map(g => g.name), ['Intro', 'Polyomino', 'Polyomino pair', 'Polyomino triple', 'Hexes', 'Triangles', 'Bonus: symmetric voids', 'Bonus: clues', 'Bonus: cutouts', 'Bonus: giants', 'Bonus: exact bag', 'Bonus: torus', 'Bonus: Möbius', 'Bonus: Klein bottle', 'Bonus: Cairo']);
   assert.ok(manifest.books.every(b => manifest.groups.some(g => g.name === b.group)));
   assert.ok(!manifest.groups.some(g => g.secondary), 'no group is tucked under "More books"');
 });

@@ -18,12 +18,18 @@
 //   Only "interior" edges (between two open cells) are playable; edges next to
 //   a blocked cell or the outer border are implicit walls.
 
-import { SQUARE, HEX, topologyOfTile, specBody, edgeBetween as topoEdgeBetween, edgeCellsOf } from './topology.js';
+import { SQUARE, HEX, TRI, CAIRO, topologyOfTile, specBody, edgeBetween as topoEdgeBetween, edgeCellsOf } from './topology.js';
 import { HEX_PATTERNS, HEX_LABELS, HEX_ORDER } from './hex_shapes.js';
 import { TRI_PATTERNS, TRI_LABELS, TRI_ORDER } from './tri_shapes.js';
+import { CAIRO_PATTERNS, CAIRO_LABELS, CAIRO_ORDER } from './cairo_shapes.js';
 
 // each topology's named shapes
-const SHAPE_TABLES = { square: null, hex: { patterns: HEX_PATTERNS, labels: HEX_LABELS, order: HEX_ORDER }, tri: { patterns: TRI_PATTERNS, labels: TRI_LABELS, order: TRI_ORDER } };
+const SHAPE_TABLES = {
+  square: null,
+  hex: { patterns: HEX_PATTERNS, labels: HEX_LABELS, order: HEX_ORDER },
+  tri: { patterns: TRI_PATTERNS, labels: TRI_LABELS, order: TRI_ORDER },
+  cairo: { patterns: CAIRO_PATTERNS, labels: CAIRO_LABELS, order: CAIRO_ORDER },
+};
 
 export { topologyOfTile };
 // The topology (square, hex...) a puzzle lives on, from its tile spec: see topology.js.
@@ -247,7 +253,7 @@ export function shapeName(spec) {
     labelsByCanonical.set(topo.name, labels);
   }
   const n = tileSize(spec);
-  return labels.get(canonicalKey(spec)) ?? (n === 1 ? (topo === SQUARE ? 'monomino' : topo === HEX ? 'monohex' : 'triangle') : `${n}-cell shape`);
+  return labels.get(canonicalKey(spec)) ?? (n === 1 ? (topo === SQUARE ? 'monomino' : topo === HEX ? 'monohex' : topo === TRI ? 'triangle' : topo === CAIRO ? 'pentagon' : 'cell') : `${n}-cell shape`);
 }
 
 // The named shapes of a topology in menu order, as full specs ("L", "hex:h4a").

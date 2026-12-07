@@ -56,6 +56,10 @@
     {
       "name": "Bonus: Klein bottle",
       "blurb": "Top-bottom wrap; left-right flip."
+    },
+    {
+      "name": "Bonus: Cairo",
+      "blurb": "Pentagonal Cairo tiling."
     }
   ],
   "books": [
@@ -288,6 +292,15 @@
       "label": "Klein bottle",
       "blurb": "Top-bottom wrap; left-right flip.",
       "file": "bonus-klein.csv",
+      "count": 200
+    },
+    {
+      "id": "bonus-cairo",
+      "group": "Bonus: Cairo",
+      "title": "Bonus: Cairo",
+      "label": "Cairo",
+      "blurb": "Pentagonal Cairo tiling.",
+      "file": "bonus-cairo.csv",
       "count": 200
     }
   ]
