@@ -27,7 +27,7 @@
 // ('unsolved' if the rules got stuck), and its `tier` is that rule's tier.
 import {
   forcedTile, allForcedTiles, edgeDeduction, allEdgeDeductions, crossDeduction, allCrossDeductions, pocketDeduction, allPocketDeductions, lookaheadTile, allLookaheadTiles,
-  chainTile, allChainTiles, eliminateTile, allEliminateTiles, newEdges, setEdge, cloneEdges, analyze, searchTilings,
+  chainTile, allChainTiles, eliminateTile, allEliminateTiles, newEdges, setEdge, cloneEdges, analyze, searchTilings, maxTileSize,
   EDGE_LINE, EDGE_CROSS, LOOKAHEAD_2, LOOKAHEAD_3, EDGES_NARROW, EDGES_WIDE,
 } from './logic.js';
 
@@ -108,6 +108,10 @@ export const ruleLabel = id => (id === 'unsolved' ? 'none of the current rules f
 //              it takes to prove the solution unique, so stuck puzzles that make no
 //              deductions at all still differ. (Drop it if the rules ever solve
 //              everything.)
+// Tiles still to find when the tile count isn't known (several tile sizes and no stored solution): the cells outside
+// finished tiles over the largest tile size, which can only undercount.
+const leftOver = (puzzle, a) => Math.ceil(a.regions.filter(r => !r.valid).reduce((n, r) => n + r.cells.length, 0) / maxTileSize(puzzle.tile));
+
 export function ratePuzzle(puzzle) {
   const edges = newEdges(puzzle);
   const counts = Object.fromEntries(RULE_IDS.map(id => [id, 0]));
@@ -123,11 +127,11 @@ export function ratePuzzle(puzzle) {
     hardest = Math.max(hardest, which);
   }
   const a = analyze(puzzle, edges);
-  const remaining = (a.total ?? a.validCount) - a.validCount;
+  const remaining = a.solved ? 0 : Math.max(1, a.total != null ? a.total - a.validCount : leftOver(puzzle, a));
   const rules = !a.solved ? 'unsolved' : hardest < 0 ? RULES[0].id : RULES[hardest].id;
   let score = RULES.reduce((sum, r) => sum + counts[r.id] * r.weight, 0) + remaining * UNDETERMINED_WEIGHT;
-  if (remaining > 0) {
-    const nodes = searchTilings(puzzle, { limit: 2, keep: false }).nodes;
+  if (!a.solved) {
+    const nodes = searchTilings(puzzle, { limit: 2, keep: false, givens: puzzle.givens }).nodes;
     score += Math.min(30, Math.round(2 * Math.log2(nodes + 1)));
   }
   return { rules, tier: tierOfRule(rules), counts, steps, remaining, score };

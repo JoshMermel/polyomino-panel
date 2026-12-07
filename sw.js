@@ -28,7 +28,9 @@ const APP_SHELL = [
 ];
 
 const isDataRequest = url => url.pathname.includes('/data/') && !url.pathname.endsWith('/data/tmp.csv');   // tmp.csv: local scratch book, never cached
-const SHELL_PATHS = new Set(APP_SHELL.map(u => new URL(u, self.location.href).pathname));
+// Only this app's shell cache is looked in: the origin's other caches belong to other apps (and old pp-shell-* ones
+// are on their way out).
+const fromShell = (req, opts) => caches.open(SHELL_CACHE).then(cache => cache.match(req, opts));
 
 // Fetch the whole app shell (past the browser's HTTP cache) and write it to the cache only if every file came through.
 async function cacheShell() {
@@ -65,7 +67,7 @@ async function ensureShell() {
 
 self.addEventListener('message', event => {
   if (event.data !== 'ensure-shell') return;
-  const reply = ok => event.ports[0].postMessage(ok);
+  const reply = ok => event.ports?.[0]?.postMessage(ok);
   event.waitUntil(ensureShell().then(() => reply(true), () => reply(false)));
 });
 
@@ -103,13 +105,11 @@ self.addEventListener('fetch', event => {
   // also lets a link to a never-visited puzzle open offline.
   if (req.mode === 'navigate') {
     event.waitUntil(updateShellAtomically());
-    event.respondWith(caches.match('./index.html').then(cached => cached || fetch(req)));
+    event.respondWith(fromShell('./index.html').then(cached => cached || fetch(req)));
     return;
   }
 
-  event.respondWith(caches.match(req, { ignoreSearch: true }).then(cached => cached || fetch(req).then(res => {
-    // only the app's own files are kept; stray requests (favicon, ?v= variants) pass through uncached
-    if (res && res.ok && SHELL_PATHS.has(url.pathname)) { const copy = res.clone(); caches.open(SHELL_CACHE).then(c => c.put(req, copy)); }
-    return res;
-  })));
+  // Anything else goes to the network: stray requests (the favicon), and a shell file missing from the cache, which only
+  // a whole-shell refresh writes (writing one file here could mix versions).
+  event.respondWith(fromShell(req, { ignoreSearch: true }).then(cached => cached || fetch(req)));
 });

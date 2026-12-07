@@ -447,10 +447,10 @@ export function analyze(puzzle, edges) {
       valid = keys.has(cellsKey(norm));
       if (valid) shape = specs.length === 1 ? 0 : shapeIndexOf(tile, cells, cols);
     }
-    // A region that is already too small, or exactly tile-sized but the wrong
-    // shape, can never become a tile: it's walled in by lines/blocked cells.
-    // (Bigger regions might still be cut up later, so they aren't "wrong".)
-    regions.push({ cells, valid, shape, wrong: !valid && cells.length <= minSize });
+    // A region walled in by lines and blocked cells that can never be tiled is "wrong" (hatched on the board): one too
+    // small to cut into two tiles that isn't a tile itself (too small, or tile-sized but the wrong shape), or one whose
+    // size no set of tiles adds up to. (Other regions might still be cut up later.)
+    regions.push({ cells, valid, shape, wrong: !valid && (cells.length < 2 * minSize || !sizeFeasible(tile, cells.length)) });
   }
 
   const validCount = regions.filter(r => r.valid).length;
@@ -481,6 +481,14 @@ export function edgesFromSolution(puzzle, solution) {
 // --- Solver ----------------------------------------------------------------
 
 const LABELS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+// Past 62 tiles (big boards in a loaded file), labels go on into the CJK block: still one character each, and none
+// that means anything in a CSV. Two tiles must never share a label.
+const MORE_LABELS = 0x4e00, MORE_COUNT = 0x9fff - 0x4e00 + 1;
+const labelOf = i => {
+  if (i < LABELS.length) return LABELS[i];
+  if (i - LABELS.length >= MORE_COUNT) throw new Error(`too many tiles to label (${i + 1})`);
+  return String.fromCharCode(MORE_LABELS + i - LABELS.length);
+};
 
 // Turn a per-cell tile-id array (negative = blocked) into a label string,
 // labelling tiles in order of first appearance, '#' for blocked cells.
@@ -490,7 +498,7 @@ export function labelString(assign) {
   for (let k = 0; k < assign.length; k++) {
     if (assign[k] < 0) { out += BLOCKED; continue; }
     if (!map.has(assign[k])) map.set(assign[k], map.size);
-    out += LABELS[map.get(assign[k]) % LABELS.length];
+    out += labelOf(map.get(assign[k]));
   }
   return out;
 }
@@ -1289,19 +1297,21 @@ function propagateHypothesis(puzzle, edges, option, mode, maxSteps) {
     if (contradiction) return { contradiction, steps };
     if (steps >= maxSteps) return { contradiction: null, steps };
 
-    // a cell near the last change that now has exactly one placement (with lines still to draw)
-    const pts = near.map(i => [(i / cols) | 0, i % cols]);
-    let next = null;
-    for (let r = 0; r < rows && !next; r++) {
-      for (let c = 0; c < cols && !next; c++) {
-        if (!isOpen(puzzle, r, c)) continue;
-        if (!pts.some(([pr, pc]) => dist(pr - r, pc - c) <= reach)) continue;
-        const opts = consistentPlacements(puzzle, trial, r * cols + c);
-        if (opts.length === 1 && opts[0].outline.some(([k, er, ec]) => getEdge(puzzle, trial, k, er, ec) !== EDGE_LINE)) {
-          next = opts[0];
+    // a cell that now has exactly one placement (with lines still to draw): looked for near the last change first,
+    // then anywhere (one change can force tiles far apart, and following one of them moves `near` away from the rest)
+    const forcedWhere = keep => {
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          if (!isOpen(puzzle, r, c) || !keep(r, c)) continue;
+          const opts = consistentPlacements(puzzle, trial, r * cols + c);
+          if (opts.length === 1 && opts[0].outline.some(([k, er, ec]) => getEdge(puzzle, trial, k, er, ec) !== EDGE_LINE)) return opts[0];
         }
       }
-    }
+      return null;
+    };
+    const pts = near.map(i => [(i / cols) | 0, i % cols]);
+    const isNear = (r, c) => pts.some(([pr, pc]) => dist(pr - r, pc - c) <= reach);
+    const next = forcedWhere(isNear) ?? forcedWhere((r, c) => !isNear(r, c));
     if (!next) {
       const edge = edgeDeduction(puzzle, trial, EDGES_NARROW) ?? crossDeduction(puzzle, trial);
       if (!edge) return { contradiction: null, steps };

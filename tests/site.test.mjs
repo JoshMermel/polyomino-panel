@@ -68,3 +68,15 @@ test('site: dialogs sit outside #game-container, which main.js makes inert while
   for (const m of modals) assert.ok(m.index > end, `${m[0].slice(0, 30)}... is outside #game-container`);
   assert.match(read('js/main.js'), /\$\('game-container'\)\.inert = /);
 });
+
+test('site: every dialog is set up by setupModal, which keeps closed dialogs inert; Print hands focus back to Settings', () => {
+  const main = read('js/main.js');
+  const ids = [...html.matchAll(/<div id="([^"]+)" class="modal-overlay[^"]*"/g)].map(m => m[1]);
+  assert.ok(ids.length >= 5);
+  for (const id of ids) assert.match(main, new RegExp(`setupModal\\('${id}'`), `${id} is not set up by setupModal`);
+  for (const id of ids) assert.match(html, new RegExp(`<div id="${id}" class="modal-overlay modal-hidden"`), `${id} starts hidden`);
+  // closed dialogs are only faded out (style.css), so they must be inert or Tab would reach their buttons
+  assert.match(main, /modal\.inert = modal\.classList\.contains\('modal-hidden'\)/);
+  // Print is opened from a button inside Settings, which closes: focus can't go back to that button
+  assert.match(main, /setupModal\('print-modal', 'print-btn'[\s\S]*?\n {2}\}, 'settings-btn'\);/);
+});

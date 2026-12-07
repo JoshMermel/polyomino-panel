@@ -18,7 +18,7 @@ import {
 } from '../js/generator.js';
 import { referenceSearch } from './reference_solver.mjs';
 import { SPREAD_WINDOW } from '../tools/lib/pick.mjs';
-import { ratePuzzle, compareRatings, sortByRules, TIERS, RULES, RULE_IDS, tierOfRule, beyondHints, rankPeeks } from '../js/rating.js';
+import { ratePuzzle, compareRatings, sortByRules, TIERS, RULES, RULE_IDS, tierOfRule, beyondHints, rankPeeks, UNDETERMINED_WEIGHT } from '../js/rating.js';
 import { LOOKAHEAD_2, LOOKAHEAD_3 } from '../js/logic.js';
 
 const manifestOf = () => JSON.parse(readFileSync(new URL('../data/manifest.json', import.meta.url), 'utf8'));
@@ -1609,4 +1609,47 @@ test('the outside column: cells outside the board shape round-trip through CSV a
   assert.equal(puzzleHash(back), puzzleHash({ ...p, outside: undefined }), 'the outline is only a drawing hint: same puzzle, same saves');
   assert.throws(() => parseCsv('name,rows,cols,tile,grid,solution,outside\no2,1,2,I2,.#,,x.'), /outside cell must be blocked/);
   assert.throws(() => parseCsv('name,rows,cols,tile,grid,solution,outside\no3,1,2,I2,.#,,x'), /bad outside/);
+});
+
+// --- From the December 2026 review ------------------------------------------------------------------------------------
+const tieBreak = nodes => Math.min(30, Math.round(2 * Math.log2(nodes + 1)));
+
+test('rating: a stuck puzzle\'s tie-breaker searches the puzzle with its given edges', () => {
+  const stuck = data('bonus-clues.csv').filter(p => p.rules === 'unsolved' && p.givens?.length);
+  const p = stuck.find(q => tieBreak(searchTilings(q, { limit: 2, keep: false }).nodes)
+    !== tieBreak(searchTilings(q, { limit: 2, keep: false, givens: q.givens }).nodes));
+  assert.ok(p, 'no clue puzzle where the given edges change the tie-breaker');
+  const r = ratePuzzle(p);
+  const base = RULES.reduce((sum, x) => sum + r.counts[x.id] * x.weight, 0) + r.remaining * UNDETERMINED_WEIGHT;
+  assert.equal(r.score, base + tieBreak(searchTilings(p, { limit: 2, keep: false, givens: p.givens }).nodes));
+});
+
+test('rating: a stuck puzzle with several tile sizes and no stored solution still counts tiles left to find', () => {
+  const p = data('bonus-shapes.csv').find(q => q.rules === 'unsolved' && tileSizes(q.tile).length > 1 && !q.givens?.length);
+  assert.ok(p);
+  const known = ratePuzzle(p);
+  const r = ratePuzzle({ ...p, solution: '' });
+  assert.equal(r.rules, 'unsolved');
+  assert.ok(r.remaining > 0 && r.remaining <= known.remaining, `remaining ${r.remaining}, with the solution ${known.remaining}`);
+  assert.ok(r.score > RULES.reduce((sum, x) => sum + r.counts[x.id] * x.weight, 0) + r.remaining * UNDETERMINED_WEIGHT);   // the tie-breaker ran
+});
+
+test('labelString gives every tile its own one-character label, past 62 tiles too', () => {
+  const s = labelString(Array.from({ length: 300 }, (_, i) => i));
+  assert.equal(s.length, 300);
+  assert.equal(new Set(s).size, 300);
+  assert.ok(!/[#.,"\s]/.test(s));
+  assert.equal(labelString([0, 0, -1, 1]), 'AA#B');
+});
+
+test('analyze: a walled-in region that can never be tiled is wrong, one that might still be cut up is not', () => {
+  const regionsOf = (tile, cols) => {
+    const p = { rows: 1, cols, tile, grid: '.'.repeat(cols), solution: '' };
+    return analyze(p, newEdges(p)).regions;
+  };
+  assert.equal(regionsOf('L', 5)[0].wrong, true);         // 5 cells: not one tetromino, too few for two
+  assert.equal(regionsOf('V3', 7)[0].wrong, true);        // no number of trominoes makes 7
+  assert.equal(regionsOf('V3', 6)[0].wrong, false);       // could be two
+  assert.equal(regionsOf('V3+L', 5)[0].wrong, true);      // a 3 and a 4 make 7, two of either 6 or 8
+  assert.equal(regionsOf('V3+L', 7)[0].wrong, false);
 });

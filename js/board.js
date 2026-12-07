@@ -216,6 +216,15 @@ export class Board {
     let last = null;          // last pointer position (cell units)
     let lastCell = -1;
     let tap = null;           // an edge press waiting for its release: { edge, from: [x, y], moved, cell }
+    let pointer = null;       // the pointer (finger) doing it: a second finger on the board is ignored
+
+    // Drop the gesture in progress, if any (Escape); returns whether there was one.
+    this._cancelGesture = () => {
+      if (!mode) return false;
+      try { svg.releasePointerCapture(pointer); } catch { /* ignore */ }
+      mode = null; tap = null; pointer = null;
+      return true;
+    };
 
     svg.addEventListener('pointerdown', e => {
       if (e.button !== 0 || mode) return;
@@ -235,6 +244,7 @@ export class Board {
         this.cb.onCellPress(cell);
       }
       last = [x, y];
+      pointer = e.pointerId;
       e.preventDefault();
       try { svg.setPointerCapture(e.pointerId); } catch { /* not an active pointer */ }
     });
@@ -246,9 +256,10 @@ export class Board {
         this._setHover(edge ? edge.join(':') : null);
         const cell = edge ? -1 : this._cellAt(x, y);
         this._setCellHover(cell);
-        svg.style.cursor = edge ? 'pointer' : cell >= 0 ? 'cell' : '';
+        svg.style.cursor = edge && !this.segs.get(edge.join(':'))?.classList.contains('given') ? 'pointer' : cell >= 0 ? 'cell' : '';
         return;
       }
+      if (e.pointerId !== pointer) return;
       if (mode === 'edge') {
         tap.moved = Math.max(tap.moved, Math.hypot(x - tap.from[0], y - tap.from[1]));
         if (tap.moved < this.topo.tapSlop || tap.cell < 0) return;
@@ -272,9 +283,10 @@ export class Board {
     });
 
     const finish = cancelled => e => {
-      if (!mode) return;
+      if (!mode || e.pointerId !== pointer) return;
       const wasEdge = mode === 'edge';
       mode = null;
+      pointer = null;
       try { svg.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
       if (wasEdge) {
         const t = tap;
@@ -295,6 +307,9 @@ export class Board {
       if (edge) this.cb.onEdgeContext(...edge);
     });
   }
+
+  // Escape: drop the press or drag in progress without applying it. Returns whether there was one.
+  cancelGesture() { return this._cancelGesture?.() ?? false; }
 
   // Preview of a cell-drag: the cells dragged over so far, in green when they
   // already form the tile (releasing now will draw its outline).

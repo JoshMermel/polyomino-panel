@@ -131,9 +131,14 @@ async function fetchText(url) {
   return res.text();
 }
 
-async function ensureLoaded(set) {
-  if (!set.puzzles) set.puzzles = parseCsv(await fetchText(`data/${set.file}`));
-  return set.puzzles;
+// A book's puzzles, downloaded once: callers that ask while the download is under way share it (a failed one is
+// forgotten, so asking again tries again).
+function ensureLoaded(set) {
+  if (set.puzzles) return Promise.resolve(set.puzzles);
+  set._loading ??= fetchText(`data/${set.file}`)
+    .then(text => (set.puzzles = parseCsv(text)))
+    .finally(() => { set._loading = null; });
+  return set._loading;
 }
 
 async function init() {
@@ -218,8 +223,9 @@ function showLoadError(err, what, retry) {
 // --- Navigation -------------------------------------------------------------
 let navToken = 0;   // the latest goTo wins, whatever order their downloads finish in
 async function goTo(setIdx, puzIdx) {
-  const token = ++navToken;
   const set = state.sets[setIdx];
+  if (!set) return;                                      // no books (the manifest didn't load)
+  const token = ++navToken;
   let puzzles;
   try {
     puzzles = await ensureLoaded(set);
@@ -284,7 +290,7 @@ function updateFeedbackLink() {
 // Previous / next puzzle in the current book. Stops at the ends.
 const step = d => {
   const i = state.puzIdx + d;
-  if (i < 0 || i >= (curSet().puzzles?.length ?? 0)) return;
+  if (!state.puzzle || i < 0 || i >= (curSet().puzzles?.length ?? 0)) return;
   return goTo(state.setIdx, i);
 };
 
@@ -464,6 +470,7 @@ function redo() {
 }
 
 function reset() {
+  if (!state.puzzle) return;
   const changes = [];
   const { puzzle, edges } = state;
   for (const [kind, r, c] of playableEdges(puzzle)) {
@@ -525,6 +532,8 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 // "Correct so far?": compare every line and cross with the solution and report
 // the result in a toast. Nothing is highlighted on the board.
 function checkSoFar() {
+  if (!state.puzzle) return;                           // nothing loaded (see showLoadError)
+  dismissHint();                                       // the hint's highlights would stay under this toast
   const solution = solutionFor(state.puzzle);
   if (!solution) {
     showToast("Can't check: no single solution was found for this puzzle.", 'error', 3000);
@@ -695,6 +704,7 @@ function displayHint(h) {
 }
 
 function hint() {
+  if (!state.puzzle) return;
   if (analyze(state.puzzle, state.edges).solved) { showToast('Already solved!', 'success'); return; }
   if (state.hint) {
     const h = state.hint;
@@ -802,7 +812,7 @@ function fillBrowseFilter(puzzles) {
 }
 
 function renderBrowse() {
-  const set = curSet(), puzzles = set.puzzles ?? [];
+  const set = curSet() ?? { puzzles: [] }, puzzles = set.puzzles ?? [];
   fillBrowseFilter(puzzles);
   const grid = $('browse-grid');
   grid.textContent = '';
@@ -862,14 +872,17 @@ function setupPrint(setupModal, hideSettings) {
   keyBox.checked = store.get('pp_printKey') !== '0';
 
   const update = () => {
-    const puzzles = curSet().puzzles ?? [];
+    const puzzles = curSet()?.puzzles ?? [];
     const { ids, error } = parseSelection(sel.value, puzzles.length);
     err.hidden = !error;
     err.textContent = error ?? '';
     go.disabled = Boolean(error);
     if (error) { summary.textContent = ''; return null; }
     const size = sizeSel.value;
-    const keyIds = keyBox.checked ? ids.filter(id => solutionFor(puzzles[id - 1])) : [];
+    // (only for the page count: a puzzle with no stored solution is counted as having one, since working it out can
+    // take a while and this runs on every keystroke; Print works them all out)
+    const answerable = p => (p.solution || p._solution !== undefined ? solutionFor(p) : true);
+    const keyIds = keyBox.checked ? ids.filter(id => answerable(puzzles[id - 1])) : [];
     const plan = planPrint({ puzzles, ids, keyIds, size });
     const pages = n => `${n} page${n === 1 ? '' : 's'}`;
     summary.textContent = `${ids.length} puzzle${ids.length === 1 ? '' : 's'}, ${plan.perPage} per page: ${pages(plan.puzzlePages)}` +
@@ -877,16 +890,16 @@ function setupPrint(setupModal, hideSettings) {
     return { ids, puzzles, size };
   };
 
-  setupModal('print-modal', 'print-btn', () => {
+  setupModal('print-modal', 'print-btn', () => {      // opened from Settings, which closes: focus goes back to its button
     hideSettings();
-    const set = curSet(), total = (set.puzzles ?? []).length;
+    const set = curSet() ?? { title: '', puzzles: [] }, total = (set.puzzles ?? []).length;
     $('print-book-name').textContent = set.title;
     $('print-book-total').textContent = total;
     sel.value = total <= 1 ? '1' : `1-${Math.min(total, 10)}`;
     update();
     // focus the field for keyboard users, but not on a phone, where it would pop the keyboard up
     if (matchMedia('(pointer: fine)').matches) setTimeout(() => { sel.focus(); sel.select(); }, 0);
-  });
+  }, 'settings-btn');
   sel.addEventListener('input', update);
   sizeSel.addEventListener('change', () => { store.set('pp_printSize', sizeSel.value); update(); });
   keyBox.addEventListener('change', () => { store.set('pp_printKey', keyBox.checked ? '1' : '0'); update(); });
@@ -1053,11 +1066,17 @@ function bindControls() {
   // --- Modals (settings, help) ---
   const modals = [];
   // While a dialog is open the game behind it is inert: Tab cannot reach it, clicks go nowhere, screen readers skip it.
+  // Closed dialogs are inert too (they are only faded out, so their buttons would otherwise still take focus).
   // (Done before focus moves, since an inert element cannot take focus.)
-  const syncInert = () => { $('game-container').inert = modals.some(({ modal }) => !modal.classList.contains('modal-hidden')); };
-  const setupModal = (modalId, openBtnId, onOpen) => {
+  const syncInert = () => {
+    for (const { modal } of modals) modal.inert = modal.classList.contains('modal-hidden');
+    $('game-container').inert = modals.some(({ modal }) => !modal.inert);
+  };
+  // `returnTo`: the button that gets focus back on closing (the opening button, unless that sits in another dialog)
+  const setupModal = (modalId, openBtnId, onOpen, returnTo = openBtnId) => {
     const modal = $(modalId), openBtn = $(openBtnId);
-    const close = () => { modal.classList.add('modal-hidden'); syncInert(); openBtn.focus(); };
+    modal.inert = modal.classList.contains('modal-hidden');
+    const close = () => { modal.classList.add('modal-hidden'); syncInert(); $(returnTo).focus(); };
     const open = () => {
       onOpen?.();
       modal.classList.remove('modal-hidden');
@@ -1097,7 +1116,7 @@ function bindControls() {
   }
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
-    if (gesture) { onCancel(); return; }
+    if (board.cancelGesture() || gesture) { onCancel(); return; }
     modals.find(({ modal }) => !modal.classList.contains('modal-hidden'))?.close();
   });
 

@@ -29,6 +29,7 @@ function makeCaches() {
         m.set(abs(req), res.clone());
       },
       async put(req, res) { m.set(abs(req), res.clone()); },
+      async delete(req) { return m.delete(abs(req)); },
       async keys() { return [...m.keys()].map(k => new Request(k)); },
     };
   };
@@ -198,6 +199,33 @@ test('sw: stray same-origin requests pass through without being cached', async (
   assert.equal(await body(withQuery.response), 'js/main.js v1');
   await new Promise(r => setTimeout(r, 10));                    // let any background cache.put land
   assert.equal((await (await sw.caches.open('pp-shell-v2')).keys()).length, before);
+});
+
+test('sw: only this app\'s shell cache is read, and a missing shell file is fetched but not cached on its own', async () => {
+  resetNetwork();
+  network.files.set(BASE + 'favicon.ico', 'icon');
+  const sw = loadWorker();
+  await sw.dispatch('install');
+  // another app's cache, or an old shell cache, holding the same addresses is never read
+  await (await sw.caches.open('some-other-app')).put(BASE + 'favicon.ico', new Response('another app\'s icon'));
+  await (await sw.caches.open('pp-shell-v1')).put(BASE + 'js/board.js', new Response('js/board.js v0'));
+  assert.equal(await body((await sw.get('favicon.ico')).response), 'icon');
+  // a shell file missing from the cache comes from the network; only a whole-shell refresh writes it back
+  const shell = await sw.caches.open('pp-shell-v2');
+  await shell.delete(BASE + 'js/board.js');
+  resetNetwork('v2');
+  assert.equal(await body((await sw.get('js/board.js')).response), 'js/board.js v2');
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(await shell.match(BASE + 'js/board.js'), undefined);
+  assert.equal(await body((await sw.get('js/main.js')).response), 'js/main.js v1');   // the rest stays one version
+});
+
+test('sw: a message without a reply port is ignored safely', async () => {
+  resetNetwork();
+  const sw = loadWorker();
+  await sw.dispatch('install');
+  await sw.dispatch('message', { data: 'ensure-shell', ports: [] });
+  await sw.dispatch('message', { data: 'ensure-shell' });
 });
 
 test('sw: the app shell lists every module the page imports', () => {
