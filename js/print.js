@@ -4,7 +4,7 @@
 //
 // buildPrintRoot() fills the hidden #print-root element; style.css shows only that element
 // when printing (see "Printing" there).
-import { resolveShape, tileSpecs, edgesFromSolution, playableEdges, getEdge, EDGE_LINE, topologyOf, topologyOfTile } from './logic.js';
+import { resolveShape, tileSpecs, edgesFromSolution, playableEdges, getEdge, EDGE_LINE, topologyOf, topologyOfTile, wrapCell, wrapEdgeBetween } from './logic.js';
 import { SQUARE, edgeEnds, shapeBox } from './topology.js';
 import { TIER_INFO } from './rating.js';
 
@@ -53,6 +53,10 @@ const BOARD_PAD = 0.12;       // a board's svg is this many cell units wider and
 
 // A puzzle's board size in cell units (a hex or triangle board is not cols x rows cells).
 export function boardUnits(puzzle) {
+  if (puzzle.wrap) {
+    const padX = 2, padY = puzzle.wrap === 'mobius' ? 0 : 2;
+    return [puzzle.cols + padX + BOARD_PAD, puzzle.rows + padY + BOARD_PAD];
+  }
   const [x0, y0, x1, y1] = shapeBox(topologyOf(puzzle), puzzle.rows, puzzle.cols, puzzle.outside);
   return [x1 - x0 + BOARD_PAD, y1 - y0 + BOARD_PAD];
 }
@@ -102,6 +106,7 @@ export function planPrint({ puzzles, ids, keyIds = [], size = 'comfortable' }) {
 
 // One board as an SVG. With `solution`, the solution's tile boundaries are drawn bold.
 function boardSvg(puzzle, solution) {
+  if (puzzle.wrap) return wrapBoardSvg(puzzle, solution);
   if (topologyOf(puzzle) !== SQUARE || puzzle.outside) return shapedBoardSvg(puzzle, solution);     // (hex, triangles, or a square board with an outline)
   const { rows, cols } = puzzle;
   const pad = 0.06;
@@ -133,6 +138,67 @@ function boardSvg(puzzle, solution) {
     }
   }
   svgEl('rect', { x: 0, y: 0, width: cols, height: rows, fill: 'none', stroke: INK, 'stroke-width': 0.08 }, svg);
+  return svg;
+}
+
+// A wrapped surface board (torus, mobius, klein) for printing: 1-cell light-grey ghost collar on glued sides + seam arrows.
+function wrapBoardSvg(puzzle, solution) {
+  const { rows, cols, wrap } = puzzle;
+  const hasV = wrap !== 'mobius';
+  const padX = 1, padY = hasV ? 1 : 0;
+  const pad = 0.22;
+  const svg = svgEl('svg', { viewBox: `${-padX - pad} ${-padY - pad} ${cols + 2 * padX + 2 * pad} ${rows + 2 * padY + 2 * pad}`, class: 'print-board' });
+  svgEl('rect', { x: -padX, y: -padY, width: cols + 2 * padX, height: rows + 2 * padY, fill: '#fff' }, svg);
+  const ghostG = svgEl('g', { opacity: '0.32' }, svg);
+  const mainG = svgEl('g', {}, svg);
+  for (let r = -padY; r < rows + padY; r++) {
+    for (let c = -padX; c < cols + padX; c++) {
+      const w = wrapCell(wrap, rows, cols, r, c);
+      if (!w) continue;
+      const inMain = r >= 0 && r < rows && c >= 0 && c < cols;
+      if (puzzle.grid[w.r * cols + w.c] === '#') {
+        svgEl('rect', { x: c, y: r, width: 1, height: 1, fill: INK }, inMain ? mainG : ghostG);
+      }
+    }
+  }
+  const solEdges = solution ? edgesFromSolution(puzzle, solution) : null;
+  const drawEdge = (r1, c1, r2, c2) => {
+    const a = wrapCell(wrap, rows, cols, r1, c1), b = wrapCell(wrap, rows, cols, r2, c2);
+    if (!a || !b) return;
+    if (puzzle.grid[a.r * cols + a.c] === '#' || puzzle.grid[b.r * cols + b.c] === '#') return;
+    const [x1, y1, x2, y2] = r1 === r2
+      ? [Math.max(c1, c2), r1, Math.max(c1, c2), r1 + 1]
+      : [c1, Math.max(r1, r2), c1 + 1, Math.max(r1, r2)];
+    const inMain = (r1 >= 0 && r1 < rows && c1 >= 0 && c1 < cols) || (r2 >= 0 && r2 < rows && c2 >= 0 && c2 < cols);
+    const parent = inMain ? mainG : ghostG;
+    svgEl('line', { x1, y1, x2, y2, stroke: GRID, 'stroke-width': 0.025, 'stroke-dasharray': '0.07 0.06' }, parent);
+    if (solEdges) {
+      const e = wrapEdgeBetween(wrap, rows, cols, r1, c1, r2, c2);
+      if (e && getEdge(puzzle, solEdges, ...e) === EDGE_LINE) {
+        svgEl('line', { x1, y1, x2, y2, stroke: INK, 'stroke-width': 0.1, 'stroke-linecap': 'round' }, parent);
+      }
+    }
+  };
+  for (let r = -padY; r < rows + padY; r++) for (let c = -padX + 1; c < cols + padX; c++) drawEdge(r, c - 1, r, c);
+  for (let r = -padY + 1; r < rows + padY; r++) for (let c = -padX; c < cols + padX; c++) drawEdge(r - 1, c, r, c);
+
+  // Domain box and seam arrows
+  if (wrap === 'mobius') {
+    svgEl('line', { x1: -padX, y1: 0, x2: cols + padX, y2: 0, stroke: INK, 'stroke-width': 0.08 }, svg);
+    svgEl('line', { x1: -padX, y1: rows, x2: cols + padX, y2: rows, stroke: INK, 'stroke-width': 0.08 }, svg);
+    svgEl('line', { x1: 0, y1: 0, x2: 0, y2: rows, stroke: '#555', 'stroke-width': 0.055, 'stroke-dasharray': '0.16 0.1' }, svg);
+    svgEl('line', { x1: cols, y1: 0, x2: cols, y2: rows, stroke: '#555', 'stroke-width': 0.055, 'stroke-dasharray': '0.16 0.1' }, svg);
+  } else {
+    svgEl('rect', { x: 0, y: 0, width: cols, height: rows, fill: 'none', stroke: '#555', 'stroke-width': 0.055, 'stroke-dasharray': '0.16 0.1' }, svg);
+  }
+  const tri = (x, y, dx, dy) => {
+    const s = 0.16, px = -dy * s * 0.85, py = dx * s * 0.85;
+    svgEl('polygon', { points: `${x + dx * s},${y + dy * s} ${x - dx * s + px},${y - dy * s + py} ${x - dx * s - px},${y - dy * s - py}`, fill: INK }, svg);
+  };
+  const twisted = wrap === 'mobius' || wrap === 'klein';
+  tri(0, rows / 2, 0, 1);
+  tri(cols, rows / 2, 0, twisted ? -1 : 1);
+  if (hasV) { tri(cols / 2, 0, 1, 0); tri(cols / 2, rows, 1, 0); }
   return svg;
 }
 

@@ -44,6 +44,18 @@
     {
       "name": "Bonus: exact bag",
       "blurb": "Exact count of each shape."
+    },
+    {
+      "name": "Bonus: torus",
+      "blurb": "Both pairs of edges wrap."
+    },
+    {
+      "name": "Bonus: Möbius",
+      "blurb": "Left and right wrap with a flip."
+    },
+    {
+      "name": "Bonus: Klein bottle",
+      "blurb": "Top-bottom wrap; left-right flip."
     }
   ],
   "books": [
@@ -250,6 +262,33 @@
       "blurb": "Exact count of each shape.",
       "file": "bonus-bag.csv",
       "count": 300
+    },
+    {
+      "id": "bonus-torus",
+      "group": "Bonus: torus",
+      "title": "Bonus: torus",
+      "label": "Torus",
+      "blurb": "Both pairs of edges wrap.",
+      "file": "bonus-torus.csv",
+      "count": 200
+    },
+    {
+      "id": "bonus-mobius",
+      "group": "Bonus: Möbius",
+      "title": "Bonus: Möbius",
+      "label": "Möbius",
+      "blurb": "Left and right wrap with a flip.",
+      "file": "bonus-mobius.csv",
+      "count": 200
+    },
+    {
+      "id": "bonus-klein",
+      "group": "Bonus: Klein bottle",
+      "title": "Bonus: Klein bottle",
+      "label": "Klein bottle",
+      "blurb": "Top-bottom wrap; left-right flip.",
+      "file": "bonus-klein.csv",
+      "count": 200
     }
   ]
 }

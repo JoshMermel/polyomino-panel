@@ -189,6 +189,30 @@
       "title": "Bonus: exact bag",
       "label": "Exact bag",
       "blurb": "Exact count of each shape."
+    },
+    {
+      "name": "Bonus: torus",
+      "idPrefix": "bonus-torus",
+      "source": "bonus_torus.csv",
+      "title": "Bonus: torus",
+      "label": "Torus",
+      "blurb": "Both pairs of edges wrap."
+    },
+    {
+      "name": "Bonus: Möbius",
+      "idPrefix": "bonus-mobius",
+      "source": "bonus_mobius.csv",
+      "title": "Bonus: Möbius",
+      "label": "Möbius",
+      "blurb": "Left and right wrap with a flip."
+    },
+    {
+      "name": "Bonus: Klein bottle",
+      "idPrefix": "bonus-klein",
+      "source": "bonus_klein.csv",
+      "title": "Bonus: Klein bottle",
+      "label": "Klein bottle",
+      "blurb": "Top-bottom wrap; left-right flip."
     }
   ],
   "_secondary": "A group with secondary: true is listed under \"More books\" in the book picker; the first two groups (sparse boards, at most 17% blocked) are the main books."

@@ -1,9 +1,9 @@
 // App controller: puzzle sets/selection, edge editing with undo/redo, solve
 // detection and progress persistence.
 import {
-  EDGE_EMPTY, EDGE_LINE, EDGE_CROSS,
+  EDGE_EMPTY, EDGE_LINE, EDGE_CROSS, WRAP_LABELS,
   parseCsv, newEdges, getEdge, setEdge, analyze, playableEdges, isGivenEdge,
-  getSolution, checkMarks, crossHints, edgeCells, puzzleHash, tileErasure,
+  getSolution, checkMarks, crossHints, edgeCells, cellDist, puzzleHash, tileErasure,
   cellsFormTile, givensRuleOutTile, tileOutline, tileInterior, tileSizes, tileSpecs, minTileSize, shapeName, shapeIndexOf, shapeOrder, topologyOf, } from './logic.js';
 import { SQUARE, HEX, TRI } from './topology.js';
 import { Board } from './board.js';
@@ -261,6 +261,7 @@ async function goTo(setIdx, puzIdx) {
   $('puz-total').textContent = puzzles.length;
   board.render(state.puzzle, state.edges);
   syncColumnWidth();
+  syncWrapBar();
   renderTileInfo($('tile-info'), state.puzzle.tile, state.puzzle.bag);
   renderTier(state.puzzle);
   updateFeedbackLink();
@@ -298,6 +299,38 @@ const step = d => {
 function syncColumnWidth() {
   const svg = document.querySelector('.board-svg');
   if (svg) $('game-container').style.setProperty('--board-w', `${svg.getBoundingClientRect().width}px`);
+}
+
+const WRAP_BLURBS = {
+  torus: 'Left wraps to right, top wraps to bottom. Drag across seams or roll the view (Shift+arrows).',
+  mobius: 'Left wraps to right with a vertical flip; top and bottom are solid walls. Drag across seams or roll the view (Shift+←/→).',
+  klein: 'Top wraps to bottom; left wraps to right with a vertical flip. Drag across seams or roll the view (Shift+arrows).',
+};
+
+function syncWrapBar() {
+  const bar = $('wrap-bar');
+  if (!bar) return;
+  const wrap = state.puzzle?.wrap;
+  bar.hidden = !wrap;
+  if (!wrap) return;
+  const label = $('wrap-label');
+  label.textContent = WRAP_LABELS[wrap] ?? wrap;
+  label.title = WRAP_BLURBS[wrap] ?? '';
+  const hasV = wrap !== 'mobius';
+  $('pan-up').hidden = !hasV;
+  $('pan-down').hidden = !hasV;
+  $('pan-center').disabled = board.panR === 0 && board.panC === 0;
+}
+
+function panBoard(dr, dc) {
+  if (!state.puzzle?.wrap) return;
+  const moved = dr === null ? board.resetPan() : board.pan(dr, dc);
+  if (!moved) return;
+  const a = analyze(state.puzzle, state.edges);
+  board.render(state.puzzle, state.edges, { keepPan: true });
+  board.update(a, state.showTiles);
+  if (state.hint) displayHint(state.hint);
+  syncWrapBar();
 }
 
 // Difficulty tier of the current puzzle as filled/empty stars plus a word; a puzzle the hint rules
@@ -394,7 +427,7 @@ const dragIsTile = cells => cellsFormTile(state.puzzle, cells) && !givensRuleOut
 
 function showCellDrag() {
   const { tile, cols } = state.puzzle;
-  board.setDrag(gesture.cells, dragIsTile(gesture.cells) ? shapeIndexOf(tile, gesture.cells, cols) : -1);
+  board.setDrag(gesture.cells, dragIsTile(gesture.cells) ? shapeIndexOf(tile, gesture.cells, cols, state.puzzle) : -1);
 }
 
 function onCellPress(cell) {
@@ -605,9 +638,8 @@ function nearestFirst(items, cellsOf) {
   const near = state.lastEdit;
   if (!near?.length) return items;
   const { cols } = state.puzzle;
-  const gridDist = topologyOf(state.puzzle).dist;
   const dist = item => Math.min(...cellsOf(item).flatMap(a => near.map(b =>
-    gridDist(Math.floor(a / cols) - Math.floor(b / cols), (a % cols) - (b % cols)))));
+    cellDist(state.puzzle, Math.floor(a / cols), a % cols, Math.floor(b / cols), b % cols))));
   return items.map((item, i) => ({ item, i, d: dist(item) })).sort((x, y) => x.d - y.d || x.i - y.i).map(x => x.item);
 }
 
@@ -1092,6 +1124,11 @@ function bindControls() {
   $('undo-btn').addEventListener('click', undo);
   $('redo-btn').addEventListener('click', redo);
   $('reset-btn').addEventListener('click', reset);
+  $('pan-left')?.addEventListener('click', () => panBoard(0, -1));
+  $('pan-right')?.addEventListener('click', () => panBoard(0, 1));
+  $('pan-up')?.addEventListener('click', () => panBoard(-1, 0));
+  $('pan-down')?.addEventListener('click', () => panBoard(1, 0));
+  $('pan-center')?.addEventListener('click', () => panBoard(null, null));
 
   $('toast').addEventListener('click', () => {
     if (Date.now() - toastBorn > 500) dismissHint();
@@ -1260,13 +1297,19 @@ function bindControls() {
     }
   });
 
-  // Left / right arrow: previous / next puzzle in this book (as in star battle). Not while typing,
-  // dragging, or with a dialog open; holding the key keeps stepping.
+  // Left / right arrow: previous / next puzzle in this book (as in star battle). Shift+arrows roll a wrapped board.
   document.addEventListener('keydown', e => {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.defaultPrevented || gesture) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || gesture) return;
     if (e.target.closest?.('input:not([type=checkbox]), textarea, select, [contenteditable]')) return;
     if (modals.some(({ modal }) => !modal.classList.contains('modal-hidden'))) return;
+    if (e.shiftKey && state.puzzle?.wrap) {
+      const dirs = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[e.key];
+      if (!dirs) return;
+      e.preventDefault();
+      panBoard(dirs[0], dirs[1]);
+      return;
+    }
+    if (e.shiftKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
     e.preventDefault();
     step(e.key === 'ArrowRight' ? 1 : -1);
   });

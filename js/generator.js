@@ -13,7 +13,7 @@
 // Difficulty is not considered at all; only uniqueness.
 import {
   BLOCKED, OPEN, minTileSize, allOrientations, sizeFeasible, solutionShapeCounts, countSolutions, labelString, solve,
-  hasSwastika, openCellsConnected, topologyOfTile,
+  hasSwastika, openCellsConnected, topologyOfTile, wrapCell, cellDist,
 } from './logic.js';
 
 // Small seedable PRNG (mulberry32) so runs are reproducible.
@@ -53,7 +53,52 @@ export function defaultHoles(rows, cols, tile, ratio = 0.15) {
 // compared as cell lists after sliding them to the origin: right for boards whose shape the symmetry keeps
 // (a regular hexagon). `outside` (the puzzle's outside column) leaves the cells that are not part of the board
 // out of the comparison, which a turned array needs, since its corners do not land on the same array cells.
-export function canonicalGrid(grid, rows, cols, tile = 'L', outside = '') {
+export function canonicalGrid(grid, rows, cols, tile = 'L', outside = '', wrap = '') {
+  if (wrap) {
+    // Surface symmetries include translations (with vertical flip on twisted seams for Mobius/Klein) plus reflections/rotations.
+    const variants = [];
+    const at = (r, c) => grid[r * cols + c];
+    if (wrap === 'torus') {
+      for (let sr = 0; sr < rows; sr++) {
+        for (let sc = 0; sc < cols; sc++) {
+          for (let t = 0; t < 8; t++) {
+            const swap = t >= 4;
+            if (swap && rows !== cols) continue;
+            let s = '';
+            for (let r = 0; r < rows; r++) {
+              for (let c = 0; c < cols; c++) {
+                let rr = t & 1 ? rows - 1 - r : r, cc = t & 2 ? cols - 1 - c : c;
+                if (swap) [rr, cc] = [cc, rr];
+                s += at((rr + sr) % rows, (cc + sc) % cols);
+              }
+            }
+            variants.push(s);
+          }
+        }
+      }
+    } else {
+      const rShifts = wrap === 'mobius' ? 1 : rows;
+      for (let sr = 0; sr < rShifts; sr++) {
+        for (let sc = 0; sc < cols; sc++) {
+          for (let flipR = 0; flipR < 2; flipR++) {
+            for (let flipC = 0; flipC < 2; flipC++) {
+              let s = '';
+              for (let r = 0; r < rows; r++) {
+                const rr = flipR ? rows - 1 - r : r;
+                for (let c = 0; c < cols; c++) {
+                  const cc = flipC ? cols - 1 - c : c;
+                  const w = wrapCell(wrap, rows, cols, rr + sr, cc + sc);
+                  s += at(w.r, w.c);
+                }
+              }
+              variants.push(s);
+            }
+          }
+        }
+      }
+    }
+    return `${wrap}:${rows}x${cols}:${variants.sort()[0]}`;
+  }
   const topo = topologyOfTile(tile);
   if (topo.name !== 'square') {
     let cells = [...grid].map((ch, i) => [Math.floor(i / cols), i % cols, ch]).filter(([, , , ], i) => outside[i] !== 'x');
@@ -89,11 +134,15 @@ export function canonicalGrid(grid, rows, cols, tile = 'L', outside = '') {
   return variants.sort()[0];
 }
 
-const makePuzzle = (rows, cols, tile, holeMask) => ({
-  rows, cols, tile,
-  grid: Array.from(holeMask, h => (h ? BLOCKED : OPEN)).join(''),
-  solution: '',
-});
+const makePuzzle = (rows, cols, tile, holeMask, wrap = '') => {
+  const p = {
+    rows, cols, tile,
+    grid: Array.from(holeMask, h => (h ? BLOCKED : OPEN)).join(''),
+    solution: '',
+  };
+  if (wrap) p.wrap = wrap;
+  return p;
+};
 
 function shuffle(arr, rng) {
   for (let i = arr.length - 1; i > 0; i--) {
@@ -109,7 +158,7 @@ function shuffle(arr, rng) {
 // remain, leaves it as a hole; options are tried in random order.
 // Returns a per-cell array (tile id, or -1 for blocked / uncovered cells), or
 // null if none was found within the node budget.
-function randomPacking(rows, cols, tile, preBlocked, holes, rng, budget) {
+function randomPacking(rows, cols, tile, preBlocked, holes, rng, budget, wrap = '') {
   const orients = allOrientations(tile);
   const topo = topologyOfTile(tile);
   const n = rows * cols;
@@ -125,17 +174,33 @@ function randomPacking(rows, cols, tile, preBlocked, holes, rng, budget) {
     const r = Math.floor(i / cols), c = i % cols;
 
     const options = [];
+    const seenOpt = wrap ? new Set() : null;
     for (const o of orients) {
-      if (!topo.okShift(r, c - o[0][1])) continue;      // (triangles must keep pointing the same way)
-      const c0 = c - o[0][1];
-      const cells = [];
-      let ok = true;
-      for (const [dr, dc] of o) {
-        const nr = r + dr, nc = c0 + dc;
-        if (nr >= rows || nc < 0 || nc >= cols || assign[nr * cols + nc] !== -2) { ok = false; break; }
-        cells.push(nr * cols + nc);
+      if (!wrap && !topo.okShift(r, c - o[0][1])) continue;      // (triangles must keep pointing the same way)
+      const anchors = wrap ? o : [o[0]];
+      for (const [ar, ac] of anchors) {
+        const cells = [];
+        let ok = true;
+        for (const [dr, dc] of o) {
+          const nr = r - ar + dr, nc = c - ac + dc;
+          if (wrap) {
+            const w = wrapCell(wrap, rows, cols, nr, nc);
+            if (!w || assign[w.r * cols + w.c] !== -2) { ok = false; break; }
+            cells.push(w.r * cols + w.c);
+          } else {
+            if (nr < 0 || nr >= rows || nc < 0 || nc >= cols || assign[nr * cols + nc] !== -2) { ok = false; break; }
+            cells.push(nr * cols + nc);
+          }
+        }
+        if (!ok) continue;
+        if (wrap) {
+          if (new Set(cells).size !== cells.length) continue;
+          const k = [...cells].sort((a, b) => a - b).join(',');
+          if (seenOpt.has(k)) continue;
+          seenOpt.add(k);
+        }
+        options.push(cells);
       }
-      if (ok) options.push(cells);
     }
     if (holesLeft > 0) options.push(null); // null = leave this cell as a hole
     shuffle(options, rng);
@@ -158,11 +223,11 @@ function randomPacking(rows, cols, tile, preBlocked, holes, rng, budget) {
 }
 
 // Random valid (blocked cells, tiling) pair with exactly `holes` blocked cells.
-export function randomInitial(rows, cols, tile, holes, rng, attempts = 300, fixed = null) {
+export function randomInitial(rows, cols, tile, holes, rng, attempts = 300, fixed = null, wrap = '') {
   const n = rows * cols;
   const none = fixed ? Uint8Array.from(fixed, v => (v ? 1 : 0)) : new Uint8Array(n);
   for (let a = 0; a < attempts; a++) {
-    const assign = randomPacking(rows, cols, tile, none, holes, rng, 20000);
+    const assign = randomPacking(rows, cols, tile, none, holes, rng, 20000, wrap);
     if (assign) {
       const mask = new Uint8Array(n);
       for (let i = 0; i < n; i++) if (assign[i] < 0) mask[i] = 1;
@@ -178,7 +243,7 @@ export function randomInitial(rows, cols, tile, holes, rng, attempts = 300, fixe
 // With `delta` > 0 the window is re-packed with that many FEWER blocked cells (delta should be a tile
 // size, so the open cells still divide into whole tiles): the puzzle gets sparser. The window is then
 // centred on a blocked cell.
-function proposeMove(state, rows, cols, tile, rng, delta = 0, fixed = null) {
+function proposeMove(state, rows, cols, tile, rng, delta = 0, fixed = null, wrap = '') {
   const { mask, assign } = state;
   const n = rows * cols;
   let centre = Math.floor(rng() * n);
@@ -190,14 +255,14 @@ function proposeMove(state, rows, cols, tile, rng, delta = 0, fixed = null) {
   }
   const cr = Math.floor(centre / cols), cc = centre % cols;
   const radius = [1, 2, 2, 3][Math.floor(rng() * 4)];
-  const dist = topologyOfTile(tile).dist;
+  const distPuzzle = { rows, cols, tile, wrap };
 
   // Tiles and blocked cells within `radius` (the grid's own distance: Manhattan on squares) of the centre.
   const tileIds = new Set();
   const holesIn = new Set();
   for (let i = 0; i < n; i++) {
     const r = Math.floor(i / cols), c = i % cols;
-    if (dist(r - cr, c - cc) > radius) continue;
+    if (cellDist(distPuzzle, r, c, cr, cc) > radius) continue;
     if (fixed?.[i]) continue;                          // the board's outline never moves
     if (mask[i]) holesIn.add(i); else tileIds.add(assign[i]);
   }
@@ -219,7 +284,7 @@ function proposeMove(state, rows, cols, tile, rng, delta = 0, fixed = null) {
   const outside = new Uint8Array(n).fill(1);
   for (const i of window) outside[i] = 0;
   for (let attempt = 0; attempt < 3; attempt++) {
-    const t = randomPacking(rows, cols, tile, outside, holeCount, rng, 4000);
+    const t = randomPacking(rows, cols, tile, outside, holeCount, rng, 4000, wrap);
     if (!t) continue;
 
     // Map the new tiles' ids onto the old ids.
@@ -260,7 +325,7 @@ function proposeMove(state, rows, cols, tile, rng, delta = 0, fixed = null) {
 export function generatePuzzle({
   rows, cols, tile = 'L', holes, rng = mulberry32(1),
   maxMs = 20000, cap = 40, budget = 200000, restartAfter = 4000, allowSwastika = false, allowDisconnected = false,
-  minSolutions = 1, maxSolutions = 1, fixed = null,
+  minSolutions = 1, maxSolutions = 1, fixed = null, wrap = '',
 }) {
   const fixedCount = fixed ? [...fixed].filter(Boolean).length : 0;
   holes = holes ?? defaultHoles(rows, cols, tile);
@@ -271,17 +336,17 @@ export function generatePuzzle({
   const start = Date.now();
   const timeLeft = () => Date.now() - start < maxMs;
   const stats = { moves: 0, restarts: 0, ms: 0 };
-  const count = mask => countSolutions(makePuzzle(rows, cols, tile, mask), cap, budget);
+  const count = mask => countSolutions(makePuzzle(rows, cols, tile, mask, wrap), cap, budget);
 
   while (timeLeft()) {
     stats.restarts++;
-    let state = randomInitial(rows, cols, tile, holes, rng, 300, fixed);
+    let state = randomInitial(rows, cols, tile, holes, rng, 300, fixed, wrap);
     if (!state) continue;
     let cost = count(state.mask);
 
     for (let it = 0; it < restartAfter && timeLeft(); it++) {
       if (cost >= minSolutions && cost <= maxSolutions) {
-        const puzzle = makePuzzle(rows, cols, tile, state.mask);
+        const puzzle = makePuzzle(rows, cols, tile, state.mask, wrap);
         puzzle.solution = labelString(state.assign);
         // with several allowed shapes, the intended solution must use every one of them
         const usesAll = solutionShapeCounts(puzzle, puzzle.solution).every(k => k > 0);
@@ -292,7 +357,7 @@ export function generatePuzzle({
           return { puzzle, stats };
         }
       }
-      const next = proposeMove(state, rows, cols, tile, rng, 0, fixed);
+      const next = proposeMove(state, rows, cols, tile, rng, 0, fixed, wrap);
       if (!next) continue;
       stats.moves++;
       const c2 = count(next.mask);

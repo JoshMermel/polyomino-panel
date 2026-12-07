@@ -44,6 +44,10 @@
   --shape-1-drag: rgba(230, 159, 0, 0.42);
   --shape-2-drag: rgba(204, 121, 167, 0.45);
   --shape-3-drag: rgba(0, 158, 115, 0.4);
+  /* Wrapped surface seam guides (Torus / Mobius / Klein) */
+  --seam-parallel: #0072b2;
+  --seam-parallel-h: #009e73;
+  --seam-twist: #d55e00;
 }
 
 :root[data-theme="dark"] {
@@ -86,6 +90,9 @@
   --shape-1-drag: rgba(230, 159, 0, 0.45);
   --shape-2-drag: rgba(204, 121, 167, 0.5);
   --shape-3-drag: rgba(0, 158, 115, 0.5);
+  --seam-parallel: #56b4e9;
+  --seam-parallel-h: #2fc79a;
+  --seam-twist: #f08a38;
 }
 
 * { box-sizing: border-box; }
@@ -241,6 +248,32 @@ select, input[type="number"] {
 .seg.cross { opacity: 0; }
 .seg.bad { stroke: var(--bad); opacity: 1; }
 .seg.given { stroke: var(--blocked-bg); stroke-width: 0.13; }          /* pre-drawn edges look like the blocked cells */
+
+/* --- Wrapped surfaces (Torus / Mobius / Klein): ghost collar, seams, pan controls --- */
+.wrap-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin: -6px 0 10px; padding: 4px 8px;
+  background: var(--bg-light); border: 1px solid var(--border-light); border-radius: 6px;
+}
+.wrap-bar[hidden] { display: none; }
+.wrap-label { font-size: 0.85rem; font-weight: 600; color: var(--text-secondary); }
+.wrap-pan-btns { display: inline-flex; align-items: center; gap: 4px; }
+.pan-btn { padding: 2px 8px; font-size: 0.9rem; line-height: 1.25; }
+.pan-reset { padding: 2px 8px; font-size: 0.8rem; margin-left: 2px; }
+
+.ghost-ring-1 { opacity: 0.44; }
+.ghost-ring-2 { opacity: 0.19; }
+/* Ghost blocked cells drop the 0.08 oversize stroke so they never bleed onto neighbouring rings or double-composite */
+.ghost-ring-1 .cell.blocked, .ghost-ring-2 .cell.blocked { stroke: none; shape-rendering: crispEdges; }
+
+.seam-line { fill: none; stroke-width: 0.055; stroke-dasharray: 0.16 0.1; opacity: 0.82; pointer-events: none; }
+.seam-line.seam-parallel { stroke: var(--seam-parallel); }
+.seam-line.seam-parallel-h { stroke: var(--seam-parallel-h); }
+.seam-line.seam-twist { stroke: var(--seam-twist); }
+.seam-arrow { pointer-events: none; }
+.seam-arrow.seam-parallel { fill: var(--seam-parallel); }
+.seam-arrow.seam-parallel-h { fill: var(--seam-parallel-h); }
+.seam-arrow.seam-twist { fill: var(--seam-twist); }
 
 .xmark line {
   stroke: var(--text-secondary);

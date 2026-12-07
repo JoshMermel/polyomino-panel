@@ -204,8 +204,11 @@ export function sizeFeasible(spec, n) {
 }
 
 // Which allowed shape (index into tileSpecs) is this set of cells, or -1.
-export function shapeIndexOf(spec, cells, cols) {
-  const key = cellsKey(normalize(cells.map(i => [Math.floor(i / cols), i % cols]), topologyOfTile(spec)));
+// Pass `puzzle` when the board may wrap (torus / mobius / klein).
+export function shapeIndexOf(spec, cells, cols, puzzle = null) {
+  const norm = puzzle?.wrap ? unfoldRegion(puzzle, cells) : normalize(cells.map(i => [Math.floor(i / cols), i % cols]), topologyOfTile(spec));
+  if (!norm) return -1;
+  const key = cellsKey(norm);
   return tileSpecs(spec).findIndex(sp => getOrientations(sp).some(o => cellsKey(o) === key));
 }
 
@@ -219,7 +222,7 @@ export function solutionShapeCounts(puzzle, solution) {
     byLabel.get(solution[i]).push(i);
   }
   for (const cells of byLabel.values()) {
-    const k = shapeIndexOf(puzzle.tile, cells, puzzle.cols);
+    const k = shapeIndexOf(puzzle.tile, cells, puzzle.cols, puzzle);
     if (k >= 0) counts[k]++;
   }
   return counts;
@@ -303,6 +306,117 @@ export function parseBag(text, puzzle) {
 }
 export const bagString = puzzle => (puzzle.bag ?? []).join('+');
 
+// --- Quotient surfaces (torus, mobius, klein) --------------------------------
+// A square board can glue its opposite borders into a closed or non-orientable surface:
+//   torus  : left <-> right parallel, top <-> bottom parallel
+//   mobius : left <-> right twisted (r <-> rows-1-r), top/bottom solid walls
+//   klein  : left <-> right twisted (r <-> rows-1-r), top <-> bottom parallel
+// Universal-cover coordinates (r, c) in Z x Z map onto the canonical rows x cols grid via wrapCell.
+export const WRAPS = new Set(['torus', 'mobius', 'klein']);
+export const WRAP_LABELS = { torus: 'Torus', mobius: 'Möbius strip', klein: 'Klein bottle' };
+
+export function wrapCell(wrap, rows, cols, r, c) {
+  if (!wrap) return r >= 0 && r < rows && c >= 0 && c < cols ? { r, c, flip: 1 } : null;
+  if (wrap === 'mobius' && (r < 0 || r >= rows)) return null;
+  const tc = Math.floor(c / cols);
+  const mc = ((c % cols) + cols) % cols;
+  const flip = (wrap === 'mobius' || wrap === 'klein') && (tc & 1) ? -1 : 1;
+  const rawR = flip === 1 ? r : rows - 1 - r;
+  const cr = wrap === 'mobius' ? rawR : ((rawR % rows) + rows) % rows;
+  return { r: cr, c: mc, flip };
+}
+
+// Canonical edge [kind, er, ec] separating two adjacent universal-cover cells (r1, c1) and (r2, c2).
+// Seam edges reuse row 0 of `h` (top <-> bottom) and col 0 of `v` (left <-> right).
+export function wrapEdgeBetween(wrap, rows, cols, r1, c1, r2, c2) {
+  const a = wrapCell(wrap, rows, cols, r1, c1), b = wrapCell(wrap, rows, cols, r2, c2);
+  if (!a || !b) return null;
+  if (r1 === r2) {
+    if (Math.abs(a.c - b.c) === 1) return ['v', a.r, Math.max(a.c, b.c)];
+    return ['v', a.c === 0 ? a.r : b.r, 0];
+  }
+  if (Math.abs(a.r - b.r) === 1) return ['h', Math.max(a.r, b.r), a.c];
+  return ['h', 0, a.c];
+}
+
+const WRAP_STEPS = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+
+// Neighbours of canonical cell `i`: [{ j, kind, er, ec, dr, dc, flip }] (open cells only).
+export function openNeighborsOf(puzzle, i) {
+  const { rows, cols, wrap } = puzzle;
+  const r = Math.floor(i / cols), c = i % cols;
+  const out = [];
+  if (!wrap) {
+    const topo = topologyOf(puzzle);
+    for (const d of topo.dirsAt(r, c)) {
+      const nr = r + d.dr, nc = c + d.dc;
+      if (!isOpen(puzzle, nr, nc)) continue;
+      out.push({ j: nr * cols + nc, kind: d.kind, er: r + d.kr, ec: c + d.kc, dr: d.dr, dc: d.dc, flip: 1 });
+    }
+    return out;
+  }
+  for (const [dr, dc] of WRAP_STEPS) {
+    const nb = wrapCell(wrap, rows, cols, r + dr, c + dc);
+    if (!nb) continue;
+    const j = nb.r * cols + nb.c;
+    if (puzzle.grid[j] !== OPEN) continue;
+    const [kind, er, ec] = wrapEdgeBetween(wrap, rows, cols, r, c, r + dr, c + dc);
+    out.push({ j, kind, er, ec, dr, dc, flip: nb.flip });
+  }
+  return out;
+}
+
+// Shortest Manhattan distance between two cells on the surface.
+export function cellDist(puzzle, r1, c1, r2, c2) {
+  const { rows, cols, wrap } = puzzle;
+  if (!wrap) return topologyOf(puzzle).dist(r1 - r2, c1 - c2);
+  const dc = Math.abs(c1 - c2), dcWrap = cols - dc;
+  const dr = Math.abs(r1 - r2);
+  if (wrap === 'torus') return Math.min(dr, rows - dr) + Math.min(dc, dcWrap);
+  const drFlip = Math.abs(r1 - (rows - 1 - r2));
+  if (wrap === 'mobius') return Math.min(dr + dc, drFlip + dcWrap);
+  return Math.min(Math.min(dr, rows - dr) + dc, Math.min(drFlip, rows - drFlip) + dcWrap);
+}
+
+// Does the surface admit a consistent chessboard 2-colouring?
+export function isTwoColorable(puzzle) {
+  if (!puzzle.wrap) return topologyOf(puzzle).twoColor;
+  const { rows, cols, wrap } = puzzle;
+  if (wrap === 'torus') return rows % 2 === 0 && cols % 2 === 0;
+  if (wrap === 'mobius') return (rows + cols) % 2 === 1;
+  if (wrap === 'klein') return rows % 2 === 0 && cols % 2 === 1;
+  return false;
+}
+
+// Lift a set of cells on a wrapped surface into flat local universal-cover coordinates (normalized),
+// respecting optional `edges` (skipping EDGE_LINE) and Möbius/Klein vertical flips. Returns null if
+// disconnected or self-wrapping.
+export function unfoldRegion(puzzle, cells, edges = null) {
+  if (!cells.length) return null;
+  if (!puzzle.wrap) return normalize(cells.map(i => [Math.floor(i / puzzle.cols), i % puzzle.cols]), topologyOf(puzzle));
+  const inside = new Set(cells);
+  const pos = new Map([[cells[0], [0, 0, 1]]]);   // cell -> [lr, lc, flip]
+  const queue = [cells[0]];
+  for (let qi = 0; qi < queue.length; qi++) {
+    const u = queue[qi];
+    const [lr, lc, fp] = pos.get(u);
+    for (const nb of openNeighborsOf(puzzle, u)) {
+      if (!inside.has(nb.j)) continue;
+      if (edges && getEdge(puzzle, edges, nb.kind, nb.er, nb.ec) === EDGE_LINE) continue;
+      const nlr = lr + fp * nb.dr, nlc = lc + nb.dc, nfp = fp * nb.flip;
+      const prev = pos.get(nb.j);
+      if (prev) {
+        if (prev[0] !== nlr || prev[1] !== nlc || prev[2] !== nfp) return null;   // wrapped around onto itself
+      } else {
+        pos.set(nb.j, [nlr, nlc, nfp]);
+        queue.push(nb.j);
+      }
+    }
+  }
+  if (pos.size !== cells.length) return null;
+  return normalize([...pos.values()].map(([lr, lc]) => [lr, lc]), SQUARE);
+}
+
 export function parseCsv(text) {
   const puzzles = [];
   let headers = null;
@@ -330,6 +444,15 @@ export function parseCsv(text) {
       rules: rec.rules || '', tier: rec.tier || '',
       score: rec.score === undefined || rec.score === '' ? null : Number(rec.score),
     };
+    if (rec.wrap) {
+      if (!WRAPS.has(rec.wrap)) throw new Error(`Puzzle "${rec.name}": bad wrap "${rec.wrap}"`);
+      if (topologyOfTile(tile) !== SQUARE) throw new Error(`Puzzle "${rec.name}": wrap is only supported on square grids`);
+      const need = maxTileSize(tile) + 1;
+      if (ncols < need || (rec.wrap !== 'mobius' && rows < need)) {
+        throw new Error(`Puzzle "${rec.name}": wrapped dimension must be at least ${need}`);
+      }
+      puzzle.wrap = rec.wrap;
+    }
     if (rec.given) puzzle.givens = parseGivens(rec.given, puzzle);
     if (rec.bag) puzzle.bag = parseBag(rec.bag, puzzle);
     // Optional `outside` column: a string like the grid, 'x' for a cell outside the board's shape (a plus sign, an octagon...
@@ -352,7 +475,8 @@ export function toCsv(puzzles) {
   const withGiven = puzzles.some(p => p.givens?.length);
   const withOutside = puzzles.some(p => p.outside);
   const withBag = puzzles.some(p => p.bag?.length);
-  const lines = [`name,rows,cols,tile,grid,solution${withRules ? ',rules' : ''}${withTier ? ',tier' : ''}${withScore ? ',score' : ''}${withGiven ? ',given' : ''}${withOutside ? ',outside' : ''}${withBag ? ',bag' : ''}`];
+  const withWrap = puzzles.some(p => p.wrap);
+  const lines = [`name,rows,cols,tile,grid,solution${withRules ? ',rules' : ''}${withTier ? ',tier' : ''}${withScore ? ',score' : ''}${withGiven ? ',given' : ''}${withOutside ? ',outside' : ''}${withBag ? ',bag' : ''}${withWrap ? ',wrap' : ''}`];
   for (const p of puzzles) {
     const row = [p.name, p.rows, p.cols, p.tile, p.grid, p.solution || ''];
     if (withRules) row.push(p.rules || '');
@@ -361,6 +485,7 @@ export function toCsv(puzzles) {
     if (withGiven) row.push(givensString(p));
     if (withOutside) row.push(p.outside || '');
     if (withBag) row.push(bagString(p));
+    if (withWrap) row.push(p.wrap || '');
     lines.push(row.join(','));
   }
   return lines.join('\n') + '\n';
@@ -370,7 +495,7 @@ export function toCsv(puzzles) {
 // grid and given edges. Independent of name and position in any set, so saved progress
 // survives renumbering/reordering. (cyrb53-style non-cryptographic hash.)
 export function puzzleHash(puzzle) {
-  const str = `${puzzle.tile}|${puzzle.rows}x${puzzle.cols}|${puzzle.grid}${puzzle.givens?.length ? '|' + givensString(puzzle) : ''}${puzzle.bag?.length ? '|bag:' + bagString(puzzle) : ''}`;
+  const str = `${puzzle.tile}|${puzzle.rows}x${puzzle.cols}|${puzzle.grid}${puzzle.givens?.length ? '|' + givensString(puzzle) : ''}${puzzle.bag?.length ? '|bag:' + bagString(puzzle) : ''}${puzzle.wrap ? '|wrap:' + puzzle.wrap : ''}`;
   let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
   for (let i = 0; i < str.length; i++) {
     const ch = str.charCodeAt(i);
@@ -409,6 +534,13 @@ export const isOpen = (puzzle, r, c) =>
 // An edge is playable when both cells it separates are open: the cell (r, c) it is named for and the
 // neighbour across it (square 'h': the cell above, 'v': the cell to the left; see topology.js).
 export function isPlayableEdge(puzzle, kind, r, c) {
+  if (puzzle.wrap) {
+    const { rows, cols, wrap } = puzzle;
+    if (r < 0 || r >= rows || c < 0 || c >= cols) return false;
+    if (kind === 'h' && r === 0 && wrap === 'mobius') return false;
+    const [a, b] = edgeCells(puzzle, kind, r, c);
+    return puzzle.grid[a] === OPEN && puzzle.grid[b] === OPEN;
+  }
   const topo = topologyOf(puzzle);
   const [dr, dc] = topo.kindOffset[kind];
   return topo.hasEdge(kind, r, c) && isOpen(puzzle, r + dr, c + dc) && isOpen(puzzle, r, c);
@@ -453,23 +585,19 @@ export function analyze(puzzle, edges) {
     while (stack.length) {
       const i = stack.pop();
       cells.push(i);
-      const r = Math.floor(i / cols), c = i % cols;
-      for (const d of topo.dirsAt(r, c)) {
-        const nr = r + d.dr, nc = c + d.dc;
-        if (!isOpen(puzzle, nr, nc)) continue;
-        const j = nr * cols + nc;
-        if (seen[j]) continue;
-        if (edges[d.kind][topo.edgeIndex(cols, d.kind, r + d.kr, c + d.kc)] === EDGE_LINE) continue;
-        seen[j] = 1;
-        stack.push(j);
+      for (const nb of openNeighborsOf(puzzle, i)) {
+        if (seen[nb.j]) continue;
+        if (edges[nb.kind][topo.edgeIndex(cols, nb.kind, nb.er, nb.ec)] === EDGE_LINE) continue;
+        seen[nb.j] = 1;
+        stack.push(nb.j);
       }
     }
     let valid = false, shape = -1;               // shape: which allowed shape (index into tileSpecs) a valid tile is
     if (sizes.includes(cells.length)) {
-      const norm = normalize(cells.map(i => [Math.floor(i / cols), i % cols]), topo);
-      valid = keys.has(cellsKey(norm));
+      const norm = puzzle.wrap ? unfoldRegion(puzzle, cells, edges) : normalize(cells.map(i => [Math.floor(i / cols), i % cols]), topo);
+      valid = norm !== null && keys.has(cellsKey(norm));
       if (valid) {
-        shape = specs.length === 1 ? 0 : shapeIndexOf(tile, cells, cols);
+        shape = specs.length === 1 ? 0 : shapeIndexOf(tile, cells, cols, puzzle);
         if (shape >= 0) shapeCounts[shape]++;
       }
     }
@@ -503,16 +631,9 @@ export function analyze(puzzle, edges) {
 // every playable edge whose two cells carry different labels.
 export function edgesFromSolution(puzzle, solution) {
   const edges = newEdges(puzzle);
-  const { rows, cols } = puzzle;
-  const topo = topologyOf(puzzle);
-  for (const kind of topo.kinds) {
-    const [dr, dc] = topo.kindOffset[kind];
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        if (!isPlayableEdge(puzzle, kind, r, c)) continue;
-        if (solution[r * cols + c] !== solution[(r + dr) * cols + c + dc]) setEdge(puzzle, edges, kind, r, c, EDGE_LINE);
-      }
-    }
+  for (const [kind, r, c] of playableEdges(puzzle)) {
+    const [a, b] = edgeCells(puzzle, kind, r, c);
+    if (solution[a] !== solution[b]) setEdge(puzzle, edges, kind, r, c, EDGE_LINE);
   }
   return edges;
 }
@@ -559,25 +680,48 @@ export function labelString(assign) {
 // a search only has to drop the placements that touch a blocked cell.
 const placementsCache = new Map();
 const placementsWithShapeCache = new Map();
-export function boardPlacementsWithShape(tile, rows, cols) {
-  const key = `${tile}|${rows}x${cols}`;
+export function boardPlacementsWithShape(tile, rows, cols, wrap = '') {
+  const key = `${tile}|${rows}x${cols}|${wrap}`;
   let all = placementsWithShapeCache.get(key);
   if (!all) {
     all = [];
     const topo = topologyOfTile(tile);
     const specs = tileSpecs(tile);
+    const seen = wrap ? new Set() : null;
     for (let shape = 0; shape < specs.length; shape++) {
       for (const o of getOrientations(specs[shape])) {
+        const anchors = wrap ? o : [o[0]];
         for (let r = 0; r < rows; r++) {
           for (let c = 0; c < cols; c++) {
-            if (!topo.okShift(r, c - o[0][1])) continue;      // (triangles must keep pointing the same way)
-            const cells = [];
-            for (const [dr, dc] of o) {
-              const nr = r + dr, nc = c + dc - o[0][1];
-              if (nr >= rows || nc < 0 || nc >= cols) break;
-              cells.push(nr * cols + nc);
+            if (!wrap && !topo.okShift(r, c - o[0][1])) continue;      // (triangles must keep pointing the same way)
+            for (const [ar, ac] of anchors) {
+              const cells = [];
+              let ok = true;
+              for (const [dr, dc] of o) {
+                const cr = r - ar + dr, cc = c - ac + dc;
+                if (wrap) {
+                  const w = wrapCell(wrap, rows, cols, cr, cc);
+                  if (!w) { ok = false; break; }
+                  cells.push(w.r * cols + w.c);
+                } else {
+                  if (cr < 0 || cr >= rows || cc < 0 || cc >= cols) { ok = false; break; }
+                  cells.push(cr * cols + cc);
+                }
+              }
+              if (!ok || cells.length !== o.length) continue;
+              if (wrap) {
+                const sorted = [...cells].sort((a, b) => a - b);
+                let dup = false;
+                for (let k = 1; k < sorted.length; k++) if (sorted[k] === sorted[k - 1]) { dup = true; break; }
+                if (dup) continue;
+                const sk = sorted.join(',');
+                if (seen.has(sk)) continue;
+                seen.add(sk);
+                all.push({ cells: sorted, shape });
+              } else {
+                all.push({ cells, shape });
+              }
             }
-            if (cells.length === o.length) all.push({ cells, shape });
           }
         }
       }
@@ -587,11 +731,11 @@ export function boardPlacementsWithShape(tile, rows, cols) {
   return all;
 }
 
-export function boardPlacements(tile, rows, cols) {
-  const key = `${tile}|${rows}x${cols}`;
+export function boardPlacements(tile, rows, cols, wrap = '') {
+  const key = `${tile}|${rows}x${cols}|${wrap}`;
   let all = placementsCache.get(key);
   if (!all) {
-    all = boardPlacementsWithShape(tile, rows, cols).map(p => p.cells);
+    all = boardPlacementsWithShape(tile, rows, cols, wrap).map(p => p.cells);
     placementsCache.set(key, all);
   }
   return all;
@@ -632,7 +776,7 @@ export function searchTilings(puzzle, { limit = 2, rng = null, budget = Infinity
   const pls = [];
   const plShapes = bag ? [] : null;
   const rules = (givens ?? []).map(([type, kind, r, c]) => [type === 'L', ...edgeCells(puzzle, kind, r, c)]);
-  for (const { cells, shape } of boardPlacementsWithShape(tile, rows, cols)) {
+  for (const { cells, shape } of boardPlacementsWithShape(tile, rows, cols, puzzle.wrap || '')) {
     if (bag && bag[shape] <= 0) continue;
     let open = true;
     for (let k = 0; k < cells.length; k++) if (itemOf[cells[k]] < 0) { open = false; break; }
@@ -774,7 +918,7 @@ export function solveWithGivens(puzzle, limit = 2, budget = Infinity) {
 let customCounter = null;
 export function useCounter(fn) { customCounter = fn; }
 export function countSolutions(puzzle, cap = 2, budget = Infinity) {
-  if (customCounter && !puzzle.bag?.length) return customCounter(puzzle, cap, budget);
+  if (customCounter && !puzzle.bag?.length && !puzzle.wrap) return customCounter(puzzle, cap, budget);
   const res = searchTilings(puzzle, { limit: cap, budget, keep: false });
   return res.aborted ? cap : res.count;
 }
@@ -784,6 +928,16 @@ export function countSolutions(puzzle, cap = 2, budget = Infinity) {
 // Every playable edge as [kind, r, c].
 export function playableEdges(puzzle) {
   const out = [];
+  if (puzzle.wrap) {
+    for (const kind of ['h', 'v']) {
+      for (let r = 0; r < puzzle.rows; r++) {
+        for (let c = 0; c < puzzle.cols; c++) {
+          if (isPlayableEdge(puzzle, kind, r, c)) out.push([kind, r, c]);
+        }
+      }
+    }
+    return out;
+  }
   const topo = topologyOf(puzzle);
   for (const kind of topo.kinds) {
     const [dr, dc] = topo.kindOffset[kind];
@@ -800,19 +954,16 @@ export function playableEdges(puzzle) {
 // Is `solution` really a solution: blocked cells where the board has them, every group of touching cells with the same label
 // one of the tile shapes, and the given edges respected? (Whether it is the only one is not checked.)
 export function isSolutionOf(puzzle, solution) {
-  const { cols, grid } = puzzle;
+  const { grid } = puzzle;
   if (solution.length !== grid.length || [...grid].some((ch, i) => (ch === BLOCKED) !== (solution[i] === BLOCKED))) return false;
-  const topo = topologyOf(puzzle);
   const seen = new Set();
   for (let start = 0; start < grid.length; start++) {
     if (grid[start] === BLOCKED || seen.has(start)) continue;
     const tile = [start];
     seen.add(start);
     for (let k = 0; k < tile.length; k++) {
-      const r = Math.floor(tile[k] / cols), c = tile[k] % cols;
-      for (const { dr, dc } of topo.dirsAt(r, c)) {
-        const j = (r + dr) * cols + c + dc;
-        if (c + dc >= 0 && c + dc < cols && j >= 0 && j < grid.length && !seen.has(j) && solution[j] === solution[start]) { seen.add(j); tile.push(j); }
+      for (const nb of openNeighborsOf(puzzle, tile[k])) {
+        if (!seen.has(nb.j) && solution[nb.j] === solution[start]) { seen.add(nb.j); tile.push(nb.j); }
       }
     }
     if (!cellsFormTile(puzzle, tile)) return false;
@@ -853,6 +1004,14 @@ export function checkMarks(puzzle, edges, solution) {
 
 // The two cell indices an interior edge separates (the neighbour first, then cell (r, c)).
 export function edgeCells(puzzle, kind, r, c) {
+  if (puzzle.wrap) {
+    const { rows, cols, wrap } = puzzle;
+    if (kind === 'h' && r === 0) return [(rows - 1) * cols + c, c];
+    if (kind === 'v' && c === 0) {
+      const lr = wrap === 'mobius' || wrap === 'klein' ? rows - 1 - r : r;
+      return [lr * cols + cols - 1, r * cols];
+    }
+  }
   return edgeCellsOf(topologyOf(puzzle), puzzle.cols, kind, r, c);
 }
 
@@ -896,7 +1055,7 @@ function edgeBetween(puzzle, a, b) {
 const placementCache = new WeakMap();   // puzzle -> per-cell placement lists
 
 function buildPlacements(puzzle, cell) {
-  const { cols, tile } = puzzle;
+  const { rows, cols, tile, wrap } = puzzle;
   const topo = topologyOf(puzzle);
   const specs = tileSpecs(tile);
   const r0 = Math.floor(cell / cols), c0 = cell % cols;
@@ -905,16 +1064,27 @@ function buildPlacements(puzzle, cell) {
   for (let shape = 0; shape < specs.length; shape++) {
     for (const o of getOrientations(specs[shape])) {
       for (const [ar, ac] of o) {            // which tile cell lands on `cell`
-        if (!topo.okShift(r0 - ar, c0 - ac)) continue;
+        if (!wrap && !topo.okShift(r0 - ar, c0 - ac)) continue;
         const cells = [];
         let ok = true;
         for (const [dr, dc] of o) {
           const r = r0 - ar + dr, c = c0 - ac + dc;
-          if (!isOpen(puzzle, r, c)) { ok = false; break; }
-          cells.push(r * cols + c);
+          if (wrap) {
+            const w = wrapCell(wrap, rows, cols, r, c);
+            if (!w || puzzle.grid[w.r * cols + w.c] !== OPEN) { ok = false; break; }
+            cells.push(w.r * cols + w.c);
+          } else {
+            if (!isOpen(puzzle, r, c)) { ok = false; break; }
+            cells.push(r * cols + c);
+          }
         }
         if (!ok) continue;
         cells.sort((x, y) => x - y);
+        if (wrap) {
+          let dup = false;
+          for (let k = 1; k < cells.length; k++) if (cells[k] === cells[k - 1]) { dup = true; break; }
+          if (dup) continue;
+        }
         const key = cells.join(',');
         if (seen.has(key)) continue;
         seen.add(key);
@@ -922,14 +1092,10 @@ function buildPlacements(puzzle, cell) {
         const inside = new Set(cells);
         const outline = [], inner = [];
         for (const a of cells) {
-          const ra = Math.floor(a / cols), ca = a % cols;
-          for (const d of topo.dirsAt(ra, ca)) {
-            const nr = ra + d.dr, nc = ca + d.dc;
-            if (!isOpen(puzzle, nr, nc)) continue;       // blocked / border: implicit wall
-            const b = nr * cols + nc;
-            const edge = [d.kind, ra + d.kr, ca + d.kc];
-            if (!inside.has(b)) outline.push(edge);
-            else if (b > a) inner.push(edge);   // each inner edge once
+          for (const nb of openNeighborsOf(puzzle, a)) {
+            const edge = [nb.kind, nb.er, nb.ec];
+            if (!inside.has(nb.j)) outline.push(edge);
+            else if (nb.j > a) inner.push(edge);   // each inner edge once
           }
         }
         const idx = (list, kind) => Int32Array.from(list.filter(e => e[0] === kind).map(([k, r, c]) => topo.edgeIndex(cols, k, r, c)));
@@ -1130,7 +1296,7 @@ function reachableBagImbalances(tile, rem, n) {
 export function findPocketContradiction(puzzle, edges, mode = 'size', analysis = null, rem = null) {
   const { rows, cols, tile } = puzzle;
   const topo = topologyOf(puzzle);
-  const parity = mode === 'parity' && topo.twoColor;     // (a grid without a two-colouring only has the size test)
+  const parity = mode === 'parity' && isTwoColorable(puzzle);     // (a grid/surface without a two-colouring only has the size test)
   if (puzzle.bag?.length) {
     const a = analysis ?? analyze(puzzle, edges);
     const bagRem = rem ?? puzzle.bag.map((n, i) => n - a.shapeCounts[i]);
@@ -1158,12 +1324,9 @@ export function findPocketContradiction(puzzle, edges, mode = 'size', analysis =
       cells.push(i);
       const r = (i / cols) | 0, c = i % cols;
       balance += ((r + c) & 1) === 0 ? 1 : -1;
-      for (const d of topo.dirsAt(r, c)) {
-        const nr = r + d.dr, nc = c + d.dc;
-        if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) continue;
-        const j = nr * cols + nc;
-        if (puzzle.grid[j] !== OPEN || seen[j] || edges[d.kind][topo.edgeIndex(cols, d.kind, r + d.kr, c + d.kc)] === EDGE_LINE) continue;
-        seen[j] = 1; stack.push(j);
+      for (const nb of openNeighborsOf(puzzle, i)) {
+        if (seen[nb.j] || edges[nb.kind][topo.edgeIndex(cols, nb.kind, nb.er, nb.ec)] === EDGE_LINE) continue;
+        seen[nb.j] = 1; stack.push(nb.j);
       }
     }
     if (!sizeFeasible(tile, cells.length)) return { kind: 'size', cells };
@@ -1216,13 +1379,12 @@ export function findContradiction(puzzle, edges, nearCells, mode = 'size') {
 // examined. (Stops at the first one found; see findDeadCellsNear for all.)
 function findDeadCellNear(puzzle, edges, cells, reach, rem = undefined, done = null) {
   const { rows, cols } = puzzle;
-  const dist = topologyOf(puzzle).dist;
   const pts = cells.map(i => [Math.floor(i / cols), i % cols]);
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const idx = r * cols + c;
       if (!isOpen(puzzle, r, c) || (done && done[idx])) continue;
-      if (!pts.some(([pr, pc]) => dist(pr - r, pc - c) <= reach)) continue;
+      if (!pts.some(([pr, pc]) => cellDist(puzzle, pr, pc, r, c) <= reach)) continue;
       if (consistentPlacements(puzzle, edges, idx, true, rem).length === 0) return idx;
     }
   }
@@ -1232,14 +1394,13 @@ function findDeadCellNear(puzzle, edges, cells, reach, rem = undefined, done = n
 // All open cells near `cells` that are left with no placement fitting the marks.
 function findDeadCellsNear(puzzle, edges, cells, reach, rem = undefined, done = null) {
   const { rows, cols } = puzzle;
-  const dist = topologyOf(puzzle).dist;
   const pts = cells.map(i => [Math.floor(i / cols), i % cols]);
   const dead = [];
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const idx = r * cols + c;
       if (!isOpen(puzzle, r, c) || (done && done[idx])) continue;
-      if (!pts.some(([pr, pc]) => dist(pr - r, pc - c) <= reach)) continue;
+      if (!pts.some(([pr, pc]) => cellDist(puzzle, pr, pc, r, c) <= reach)) continue;
       if (consistentPlacements(puzzle, edges, idx, true, rem).length === 0) dead.push(idx);
     }
   }
@@ -1637,7 +1798,7 @@ function propagateHypothesis(puzzle, edges, option, mode, maxSteps) {
       return null;
     };
     const pts = near.map(i => [(i / cols) | 0, i % cols]);
-    const isNear = (r, c) => pts.some(([pr, pc]) => dist(pr - r, pc - c) <= reach);
+    const isNear = (r, c) => pts.some(([pr, pc]) => cellDist(puzzle, pr, pc, r, c) <= reach);
     const next = forcedWhere(isNear) ?? forcedWhere((r, c) => !isNear(r, c)) ?? (puzzle.bag?.length ? bagForcedTile(puzzle, trial) : null);
     if (!next) {
       const edge = edgeDeduction(puzzle, trial, EDGES_NARROW) ?? (puzzle.bag?.length ? bagEdgeDeduction(puzzle, trial) : null) ?? crossDeduction(puzzle, trial);
@@ -1701,25 +1862,22 @@ export function allChainTiles(puzzle, edges, options) {
 // Do these cells (indices) form exactly one tile of the puzzle's shape, in any
 // rotation or reflection?
 export function cellsFormTile(puzzle, cells) {
-  const { cols, tile } = puzzle;
+  const { tile } = puzzle;
   if (new Set(cells).size !== cells.length || !tileSizes(tile).includes(cells.length)) return false;
+  const norm = unfoldRegion(puzzle, cells);
+  if (!norm) return false;
   const keys = new Set(allOrientations(tile).map(cellsKey));
-  return keys.has(cellsKey(normalize(cells.map(i => [Math.floor(i / cols), i % cols]), topologyOf(puzzle))));
+  return keys.has(cellsKey(norm));
 }
 
 // Every playable edge between one of `cells` and an open cell outside the set,
 // i.e. the outline you would draw around that tile. Returns [[kind, r, c], ...].
 export function tileOutline(puzzle, cells) {
-  const { cols } = puzzle;
-  const topo = topologyOf(puzzle);
   const inside = new Set(cells);
   const out = [];
   for (const a of cells) {
-    const ra = Math.floor(a / cols), ca = a % cols;
-    for (const d of topo.dirsAt(ra, ca)) {
-      const nr = ra + d.dr, nc = ca + d.dc;
-      if (!isOpen(puzzle, nr, nc)) continue;          // blocked / border: implicit wall
-      if (!inside.has(nr * cols + nc)) out.push([d.kind, ra + d.kr, ca + d.kc]);
+    for (const nb of openNeighborsOf(puzzle, a)) {
+      if (!inside.has(nb.j)) out.push([nb.kind, nb.er, nb.ec]);
     }
   }
   return out;
@@ -1728,17 +1886,11 @@ export function tileOutline(puzzle, cells) {
 // Every playable edge between two of `cells`, i.e. the edges inside the shape. A line
 // here would cut the tile in two. Returns [[kind, r, c], ...].
 export function tileInterior(puzzle, cells) {
-  const { cols } = puzzle;
-  const topo = topologyOf(puzzle);
   const inside = new Set(cells);
   const out = [];
   for (const a of cells) {
-    const ra = Math.floor(a / cols), ca = a % cols;
-    for (const d of topo.dirsAt(ra, ca)) {
-      const nr = ra + d.dr, nc = ca + d.dc;
-      if (!isOpen(puzzle, nr, nc)) continue;
-      const b = nr * cols + nc;
-      if (b > a && inside.has(b)) out.push([d.kind, ra + d.kr, ca + d.kc]);   // each pair once
+    for (const nb of openNeighborsOf(puzzle, a)) {
+      if (nb.j > a && inside.has(nb.j)) out.push([nb.kind, nb.er, nb.ec]);   // each pair once
     }
   }
   return out;
@@ -1768,18 +1920,14 @@ export function tileErasure(puzzle, edges, cells) {
 // islands cut off from the rest by blocked cells. Puzzles that fail this are not generated or published.
 export function openCellsConnected(puzzle) {
   const { rows, cols } = puzzle;
-  const topo = topologyOf(puzzle);
   let first = -1, total = 0;
   for (let i = 0; i < rows * cols; i++) if (puzzle.grid[i] === OPEN) { total++; if (first < 0) first = i; }
   if (total === 0) return false;
   const seen = new Set([first]), stack = [first];
   while (stack.length) {
-    const a = stack.pop(), r = Math.floor(a / cols), c = a % cols;
-    for (const d of topo.dirsAt(r, c)) {
-      const nr = r + d.dr, nc = c + d.dc;
-      if (!isOpen(puzzle, nr, nc)) continue;
-      const b = nr * cols + nc;
-      if (!seen.has(b)) { seen.add(b); stack.push(b); }
+    const a = stack.pop();
+    for (const nb of openNeighborsOf(puzzle, a)) {
+      if (!seen.has(nb.j)) { seen.add(nb.j); stack.push(nb.j); }
     }
   }
   return seen.size === total;

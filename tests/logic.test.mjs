@@ -23,8 +23,8 @@ import { LOOKAHEAD_2, LOOKAHEAD_3 } from '../js/logic.js';
 
 const manifestOf = () => JSON.parse(readFileSync(new URL('../data/manifest.json', import.meta.url), 'utf8'));
 let libraryCache = null;
-// (puzzles with given edges are left out: their layout alone has several solutions)
-const library = () => libraryCache ??= manifestOf().books.flatMap(b => parseCsv(readFileSync(new URL(`../data/${b.file}`, import.meta.url), 'utf8'))).filter(p => !p.givens?.length);
+// (puzzles with given edges or wrapped seams are left out: their flat layouts alone don't define flat puzzles)
+const library = () => libraryCache ??= manifestOf().books.flatMap(b => parseCsv(readFileSync(new URL(`../data/${b.file}`, import.meta.url), 'utf8'))).filter(p => !p.givens?.length && !p.wrap);
 // Re-checking every puzzle of every book (9,000+ of them: solving, rating, hints) took minutes in CI, so
 // the book tests look at an evenly spread sample plus the first and last few of each book. The builder
 // (tools/build_books.mjs) already checks every puzzle's solution when it builds a book.
@@ -1234,6 +1234,7 @@ test('books: no puzzle is in two books; each book is one size and shape count, r
       assert.equal(book.group, gridKind ? { hexes: 'Hexes', triangles: 'Triangles' }[gridKind] : {
         intro: 'Intro', 'bonus-voids': 'Bonus: symmetric voids', 'bonus-clues': 'Bonus: clues',
         'bonus-giants': 'Bonus: giants', 'bonus-shapes': 'Bonus: cutouts', 'bonus-bag': 'Bonus: exact bag',
+        'bonus-torus': 'Bonus: torus', 'bonus-mobius': 'Bonus: Möbius', 'bonus-klein': 'Bonus: Klein bottle',
       }[book.id]);
       assert.ok(ps.length >= 20, `${book.id}: a reasonable size`);
       const sizeKey = book.id.split('-')[1];                  // s, m or l (Hexes and Triangles)
@@ -1242,6 +1243,9 @@ test('books: no puzzle is in two books; each book is one size and shape count, r
         assert.ok(sols.length === 1 && sols[0] === p.solution, `${book.id}/${p.name} is not uniquely solvable`);
         if (book.id === 'bonus-clues') assert.ok(p.givens?.length >= 1, `${book.id}/${p.name} has no given edges`);
         else if (book.id === 'bonus-bag') assert.ok(p.bag?.length >= 2, `${book.id}/${p.name} has no exact bag`);
+        else if (book.id === 'bonus-torus') assert.equal(p.wrap, 'torus', `${book.id}/${p.name} is not a torus`);
+        else if (book.id === 'bonus-mobius') assert.equal(p.wrap, 'mobius', `${book.id}/${p.name} is not a mobius strip`);
+        else if (book.id === 'bonus-klein') assert.equal(p.wrap, 'klein', `${book.id}/${p.name} is not a klein bottle`);
         else if (book.id === 'intro') assert.equal(p.tier, 'Beginner');
         else if (book.id === 'bonus-shapes') assert.ok(p.rows >= 5 && p.cols >= 5 && p.rows <= 12 && p.cols <= 12, `${p.name}: a board of a sensible size`);
         else if (gridKind === 'hexes') {
@@ -1396,7 +1400,7 @@ test('books: no puzzle is in two books; each book is one size and shape count, r
     for (const p of data(book.file)) assert.equal(p.tier === 'Expert', p.rules === 'unsolved', `${book.id}/${p.name}: Expert iff unsolved`);
   }
   // the book picker lists exactly the groups the manifest names, in order, and no book is left out
-  assert.deepEqual(manifest.groups.map(g => g.name), ['Intro', 'Polyomino', 'Polyomino pair', 'Polyomino triple', 'Hexes', 'Triangles', 'Bonus: symmetric voids', 'Bonus: clues', 'Bonus: cutouts', 'Bonus: giants', 'Bonus: exact bag']);
+  assert.deepEqual(manifest.groups.map(g => g.name), ['Intro', 'Polyomino', 'Polyomino pair', 'Polyomino triple', 'Hexes', 'Triangles', 'Bonus: symmetric voids', 'Bonus: clues', 'Bonus: cutouts', 'Bonus: giants', 'Bonus: exact bag', 'Bonus: torus', 'Bonus: Möbius', 'Bonus: Klein bottle']);
   assert.ok(manifest.books.every(b => manifest.groups.some(g => g.name === b.group)));
   assert.ok(!manifest.groups.some(g => g.secondary), 'no group is tucked under "More books"');
 });
